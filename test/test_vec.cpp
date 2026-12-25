@@ -8,6 +8,7 @@
 
 #include "tla/tla.h"
 
+using tla::Vec2d;
 using tla::Vec2f;
 using tla::Vec2i;
 using tla::Vec3d;
@@ -65,7 +66,14 @@ namespace {
     static_assert(g_q.swizzle<0, 0, 0>() == Vec3f{1.f, 1.f, 1.f});
     static_assert(g_q.xy() == Vec2f{1.f, 2.f});
     static_assert(g_q.xyz() == g_a);
+    static_assert(g_q.xy().xyz(1.f) == Vec3f{1.f, 2.f, 1.f});
+    static_assert(Vec2i{3, -4}.xyz(0) == Vec3i{3, -4, 0});
     static_assert(g_a.xyzw(0.f) == Vec4f{1.f, 2.f, 3.f, 0.f});
+
+    static_assert(Vec2f{1.25f, -2.5f}.cast<double>() == Vec2d{1.25, -2.5});
+    static_assert(Vec2d{1.75, -2.75}.cast<std::int32_t>() == Vec2i{1, -2});
+    static_assert(Vec4i{1, 2, 3, 4}.cast<float>() == g_q);
+    static_assert(g_a.cast<double>().cast<float>() == g_a);
 
     static_assert([] {
         const auto [x, y, z] = g_a;
@@ -96,6 +104,16 @@ namespace {
 
     static_assert(dot(g_a, g_b) == 32.f);
     static_assert(dot(Vec3f{1.f, 0.f, 0.f}, Vec3f{0.f, 1.f, 0.f}) == 0.f);
+
+    constexpr Vec2i g_u{2, 3};
+    constexpr Vec2i g_v{-4, 5};
+    static_assert(cross(g_u, g_v) == 22);
+    static_assert(cross(g_v, g_u) == -cross(g_u, g_v));
+    static_assert(cross(g_u, g_u) == 0);
+    static_assert(perp(g_u) == Vec2i{-3, 2});
+    static_assert(perp(perp(g_u)) == -g_u);
+    static_assert(dot(perp(g_u), g_u) == 0);
+    static_assert(dot(perp(g_u), g_v) == cross(g_u, g_v));
 
     // cross is right-handed and anticommutative
     static_assert(cross(Vec3f{1.f, 0.f, 0.f}, Vec3f{0.f, 1.f, 0.f}) == Vec3f{0.f, 0.f, 1.f});
@@ -148,6 +166,29 @@ namespace {
 // ============================================================================
 // runtime
 // ============================================================================
+
+TEST_CASE("vec: 2D headings use radians measured from positive X") {
+    const float quarter = tla::radians(90.f);
+    CHECK(tla::approx_eq(tla::from_angle(quarter), Vec2f{0.f, 1.f}, g_eps));
+    CHECK(tla::approx_eq(tla::angle(Vec2f{0.f, -3.f}), -quarter, g_eps));
+    CHECK(tla::approx_eq(tla::angle(Vec2f{-1.f, 1.f}), tla::radians(135.f), g_eps));
+
+    const double a = tla::radians(-143.0);
+    const auto dir = tla::from_angle(a);
+    CHECK(tla::approx_eq(tla::length(dir), 1.0, 1e-12));
+    CHECK(tla::approx_eq(tla::angle(dir), a, 1e-12));
+}
+
+TEST_CASE("vec: rotating a 2D vector preserves its length and agrees with perp") {
+    constexpr Vec2f v{3.f, -4.f};
+    CHECK(tla::approx_eq(tla::rotate(v, tla::radians(90.f)), tla::perp(v), g_eps));
+    CHECK(tla::rotate(Vec2f{}, 1.f) == Vec2f{});
+
+    const auto a = tla::radians(37.f);
+    const auto rotated = tla::rotate(v, a);
+    CHECK(tla::approx_eq(tla::length(rotated), tla::length(v), g_eps));
+    CHECK(tla::approx_eq(tla::rotate(rotated, -a), v, g_eps));
+}
 
 TEST_CASE("vec: length and normalization") {
     // std::sqrt is not constexpr before C++26, so this whole group is runtime

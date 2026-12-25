@@ -62,6 +62,16 @@ namespace tla {
             m_data.fill(v);
         }
 
+        // Each component follows the same conversion rules as static_cast<U>.
+        template<Number U>
+        [[nodiscard]] constexpr auto cast() const noexcept -> Vec<U, N> {
+            Vec<U, N> result;
+            for (std::size_t i = 0; i < N; ++i) {
+                result[i] = static_cast<U>(m_data[i]);
+            }
+            return result;
+        }
+
         [[nodiscard]] constexpr auto x(this auto &&self) noexcept -> auto & {
             return self.m_data[0];
         }
@@ -96,7 +106,11 @@ namespace tla {
             return swizzle<0, 1, 2>();
         }
 
-        // extend to homogeneous coordinates
+        // Extend to homogeneous coordinates with w = 1 for a point or 0 for a direction.
+        [[nodiscard]] constexpr auto xyz(T w) const noexcept -> Vec<T, 3> requires (N == 2) {
+            return {m_data[0], m_data[1], w};
+        }
+
         [[nodiscard]] constexpr auto xyzw(T w) const noexcept -> Vec<T, 4> requires (N == 3) {
             return {m_data[0], m_data[1], m_data[2], w};
         }
@@ -210,6 +224,12 @@ namespace tla {
         return res;
     }
 
+    // Z component of the cross product in the XY plane.
+    template<Number T>
+    [[nodiscard]] constexpr auto cross(const Vec<T, 2> &a, const Vec<T, 2> &b) noexcept -> T {
+        return a.x() * b.y() - a.y() * b.x();
+    }
+
     template<Number T>
     [[nodiscard]] constexpr auto cross(const Vec<T, 3> &a, const Vec<T, 3> &b) noexcept -> Vec<T, 3> {
         return {
@@ -217,6 +237,29 @@ namespace tla {
             a.z() * b.x() - a.x() * b.z(),
             a.x() * b.y() - a.y() * b.x(),
         };
+    }
+
+    // Positive quarter turn, from +X towards +Y.
+    template<Number T>
+    [[nodiscard]] constexpr auto perp(const Vec<T, 2> &v) noexcept -> Vec<T, 2> {
+        return {-v.y(), v.x()};
+    }
+
+    template<Floating T>
+    [[nodiscard]] auto from_angle(T a) noexcept -> Vec<T, 2> {
+        return {std::cos(a), std::sin(a)};
+    }
+
+    template<Floating T>
+    [[nodiscard]] auto angle(const Vec<T, 2> &v) noexcept -> T {
+        assert((v.x() != T{0} || v.y() != T{0}) && "angle of a zero vector");
+        return std::atan2(v.y(), v.x());
+    }
+
+    template<Floating T>
+    [[nodiscard]] auto rotate(const Vec<T, 2> &v, T a) noexcept -> Vec<T, 2> {
+        const auto axis = from_angle(a);
+        return axis * v.x() + perp(axis) * v.y();
     }
 
     template<Number T, std::size_t N>
@@ -677,6 +720,46 @@ namespace tla {
         return true;
     }
 
+    // Affine transforms preserve homogeneous w. Only points include the translation.
+    template<Number T>
+    [[nodiscard]] constexpr auto transform_point(
+        const Mat<T, 3, 3> &m,
+        const Vec<T, 2> &p
+    ) noexcept -> Vec<T, 2> {
+        return (m * p.xyz(T{1})).xy();
+    }
+
+    template<Number T>
+    [[nodiscard]] constexpr auto transform_vector(
+        const Mat<T, 3, 3> &m,
+        const Vec<T, 2> &v
+    ) noexcept -> Vec<T, 2> {
+        return (m * v.xyz(T{0})).xy();
+    }
+
+    template<Number T>
+    [[nodiscard]] constexpr auto transform_point(
+        const Mat<T, 4, 4> &m,
+        const Vec<T, 3> &p
+    ) noexcept -> Vec<T, 3> {
+        return (m * p.xyzw(T{1})).xyz();
+    }
+
+    template<Number T>
+    [[nodiscard]] constexpr auto transform_vector(
+        const Mat<T, 4, 4> &m,
+        const Vec<T, 3> &v
+    ) noexcept -> Vec<T, 3> {
+        return (m * v.xyzw(T{0})).xyz();
+    }
+
+    template<Number T>
+    [[nodiscard]] constexpr auto translation(const Vec<T, 2> &t) noexcept -> Mat<T, 3, 3> {
+        auto res = Mat<T, 3, 3>::identity();
+        res.col(2) = t.xyz(T{1});
+        return res;
+    }
+
     template<Number T>
     [[nodiscard]] constexpr auto translation(const Vec<T, 3> &t) noexcept -> Mat<T, 4, 4> {
         auto res = Mat<T, 4, 4>::identity();
@@ -684,8 +767,12 @@ namespace tla {
         return res;
     }
 
-    // uniform scale is written scale(Vec3f{s}). no scalar overload on purpose:
-    // scale(2.f) would read ambiguously
+    // The vector dimension selects the transform, including for uniform scale.
+    template<Number T>
+    [[nodiscard]] constexpr auto scale(const Vec<T, 2> &s) noexcept -> Mat<T, 3, 3> {
+        return Mat<T, 3, 3>::diagonal(s.xyz(T{1}));
+    }
+
     template<Number T>
     [[nodiscard]] constexpr auto scale(const Vec<T, 3> &s) noexcept -> Mat<T, 4, 4> {
         return Mat<T, 4, 4>::diagonal(s.xyzw(T{1}));
@@ -725,6 +812,12 @@ namespace tla {
             Vec<T, 4>{T{0}, T{0}, T{1}, T{0}},
             Vec<T, 4>{T{0}, T{0}, T{0}, T{1}},
         };
+    }
+
+    // A Z rotation leaves the third coordinate unchanged, including 2D homogeneous w.
+    template<Floating T>
+    [[nodiscard]] auto rotation(T a) noexcept -> Mat<T, 3, 3> {
+        return rotation_z(a).template top_left<3, 3>();
     }
 
     // Rodrigues' formula.

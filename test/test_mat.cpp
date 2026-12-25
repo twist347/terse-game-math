@@ -143,6 +143,24 @@ namespace {
     static_assert(inverse(Mat3d::diagonal(Vec3d{1.0, 2.0, 4.0})) == Mat3d::diagonal(Vec3d{1.0, 0.5, 0.25}));
     static_assert(tla::determinant(Mat4d::identity()) == 1.0);
 
+    constexpr auto g_offset = tla::translation(Vec2f{10.f, -5.f});
+    constexpr auto g_scale = tla::scale(Vec2f{2.f, 3.f});
+    constexpr auto g_point = Vec2f{4.f, 3.f}.xyz(1.f);
+    constexpr auto g_direction = Vec2f{4.f, 3.f}.xyz(0.f);
+    static_assert(g_offset * g_point == Vec3f{14.f, -2.f, 1.f});
+    static_assert(g_offset * g_direction == g_direction);
+    static_assert(g_scale * g_point == Vec3f{8.f, 9.f, 1.f});
+    static_assert(g_offset * g_scale * g_point == Vec3f{18.f, 4.f, 1.f});
+    static_assert(tla::scale(tla::Vec2d{2.0}) == Mat3d::diagonal(Vec3d{2.0, 2.0, 1.0}));
+
+    constexpr auto g_affine2 = g_offset * g_scale;
+    static_assert(tla::transform_point(g_affine2, Vec2f{4.f, 3.f}) == Vec2f{18.f, 4.f});
+    static_assert(tla::transform_vector(g_affine2, Vec2f{4.f, 3.f}) == Vec2f{8.f, 9.f});
+
+    constexpr auto g_affine3 = tla::translation(Vec3f{1.f, 2.f, 3.f}) * g_squash;
+    static_assert(tla::transform_point(g_affine3, Vec3f{2.f, 3.f, 4.f}) == Vec3f{3.f, 5.f, 19.f});
+    static_assert(tla::transform_vector(g_affine3, Vec3f{2.f, 3.f, 4.f}) == Vec3f{2.f, 3.f, 16.f});
+
     // translation moves points and leaves directions alone
     static_assert(tla::translation(Vec3f{1.f, 2.f, 3.f}) * Vec4f{10.f, 20.f, 30.f, 1.f}
                   == Vec4f{11.f, 22.f, 33.f, 1.f});
@@ -184,6 +202,35 @@ TEST_CASE("mat: storage is column-major and contiguous") {
     CHECK(p[13] == 2.f); // with transpose = GL_FALSE
     CHECK(p[14] == 3.f);
     CHECK(p[15] == 1.f);
+}
+
+TEST_CASE("mat: 2D rotation maps positive X to positive Y at a quarter turn") {
+    const auto turn = tla::rotation(tla::radians(90.f));
+    CHECK(tla::approx_eq(turn * Vec3f{1.f, 0.f, 1.f}, Vec3f{0.f, 1.f, 1.f}, g_eps));
+    CHECK(tla::approx_eq(turn * Vec3f{0.f, 1.f, 0.f}, Vec3f{-1.f, 0.f, 0.f}, g_eps));
+}
+
+TEST_CASE("mat: 2D transforms compose right to left and round-trip through the inverse") {
+    const auto m = tla::translation(tla::Vec2d{10.0, -5.0})
+                   * tla::rotation(tla::radians(-90.0))
+                   * tla::scale(tla::Vec2d{2.0, 3.0});
+    constexpr auto p = tla::Vec2d{4.0, 3.0}.xyz(1.0);
+    CHECK(tla::approx_eq(m * p, Vec3d{19.0, -13.0, 1.0}, 1e-12));
+    CHECK(tla::approx_eq(inverse(m) * (m * p), p, 1e-12));
+}
+
+TEST_CASE("mat: a 2D camera maps its center to the screen offset and rotates directions") {
+    constexpr tla::Vec2d center{2560.0, 1440.0};
+    constexpr tla::Vec2d offset{960.0, 540.0};
+    constexpr tla::Vec2d delta{100.0, -50.0};
+    const double a = tla::radians(37.0);
+    const auto view = tla::translation(offset) * tla::rotation(a)
+                      * tla::scale(tla::Vec2d{1.5}) * tla::translation(-center);
+
+    CHECK(tla::approx_eq(transform_point(view, center), offset, 1e-12));
+    CHECK(tla::approx_eq(transform_vector(view, delta), tla::rotate(delta, a) * 1.5, 1e-12));
+    const auto screen = transform_point(view, center + delta);
+    CHECK(tla::approx_eq(transform_point(inverse(view), screen), center + delta, 1e-12));
 }
 
 TEST_CASE("mat: rotation") {
