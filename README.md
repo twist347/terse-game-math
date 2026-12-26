@@ -1,95 +1,148 @@
-# tla — terse linear algebra in C++23
+# TGM · Terse Game Math
 
-Vectors and matrices for graphics. One header, no dependencies.
-
-## Conventions
-
-Fixed, and everything else follows from them:
-
-- **Column-major storage, column vectors, `M * v`.** `data()` goes straight into
-  `glUniformMatrix4fv` with `transpose = GL_FALSE`.
-- **Right-handed view space**, `look_at` faces −Z.
-- **Depth in `[0, 1]`** — native to Vulkan and D3D; OpenGL needs
-  `glClipControl(GL_LOWER_LEFT, GL_ZERO_TO_ONE)`, 4.5+.
-- **Angles in radians.**
-
-## Design
-
-- **`Vec<T, N>` is generic, so components are `v.x()`, not `v.x`.** Named members would
-  need a specialisation per size, and a union swizzle reads an inactive member. The
-  parentheses are the price.
-- **A default-constructed matrix is zero.** Identity is `Mat4f::identity()` — glm's
-  `mat4(1.0f)` is a known trap.
-- **`*` is componentwise on vectors and the matrix product on matrices.** The one place
-  the two types disagree.
-- **`M[r, c]` is in math order**, `M.col(c)` returns a column. There is no
-  single-argument `[]`: that one is what breeds the `M[c][r]` confusion.
-- **A broken precondition is an `assert`.** Normalising a zero vector or inverting a
-  singular matrix is a bug; `normalize_or` and `inverse_or` take a fallback instead.
-- **Storage is contiguous and stays that way**, guarded by `static_assert` — GPU upload
-  depends on it.
-
-## Vectors and directions
-
-`v.cast<U>()` converts each component with `static_cast<U>` and preserves the dimension.
-For floating-point to integer conversions, supply finite values whose truncated results
-fit in the destination type.
-
-For 2D vectors, `cross(a, b)` returns the scalar `a.x() * b.y() - a.y() * b.x()`.
-`perp(v)` gives the positive quarter turn `(-y, x)`. With floating-point components,
-`rotate(v, a)` turns a vector by `a` radians and `from_angle(a)` returns the unit vector
-at that angle. `angle(v)` requires a nonzero vector and returns its heading from +X
-in the range [−π, π].
-
-## 2D transforms
-
-`translation(Vec2)`, `scale(Vec2)` and `rotation(angle)` produce 3×3 matrices.
-Use `xyz(1)` for a point and `xyz(0)` for a direction. A positive quarter turn maps
-+X to +Y, which looks clockwise on a screen where Y increases downwards.
-
-`transform_point(m, p)` includes translation. `transform_vector(m, v)` applies only
-the linear part. Both functions accept affine 3×3 matrices with 2D vectors and affine
-4×4 matrices with 3D vectors. For perspective projection, keep the full homogeneous
-result and divide by `w` as shown in the 3D example.
+A single-header C++23 math library for games and graphics. Copy
+[`include/tgm/tgm.h`](include/tgm/tgm.h) into your include directory. It only needs the
+standard library. The header includes its MIT license.
 
 ```cpp
-#include "tla/tla.h"
+#include <tgm/tgm.h>
 
-using namespace tla;
+auto main() -> int {
+    constexpr tgm::Rectanglef arena{{0, 0}, {1280, 720}};
+    constexpr tgm::Circlef player{{640, 360}, 16.f};
+    static_assert(tgm::contains(arena, player));
 
-const auto m = translation(Vec2f{10.f, -5.f}) * rotation(radians(90.f)) * scale(Vec2f{2.f});
-const auto pos = transform_point(m, Vec2f{1.f, 0.f});   // (10, -3)
-const auto dir = transform_vector(m, Vec2f{1.f, 0.f});  // (0, 2)
-```
-
-## 3D example
-
-```cpp
-#include <print>
-#include "tla/tla.h"
-
-int main() {
-    using namespace tla;
-
-    const auto model = translation(Vec3f{1.f, 0.f, 0.f}) * rotation_z(radians(90.f));
-    const auto view = look_at(Vec3f{0.f, 0.f, 5.f}, Vec3f{}, Vec3f{0.f, 1.f, 0.f});
-    const auto proj = perspective(radians(60.f), 16.f / 9.f, 0.1f, 100.f);
-
-    const auto clip = proj * view * model * Vec4f{1.f, 0.f, 0.f, 1.f};
-    std::println("{}", clip.xyz() / clip.w());   // (0.19485572, 0.34641019, 0.980981)
+    const tgm::Segment2f path{{600, 300}, {700, 300}};
+    const auto target = tgm::closest_point(path, player.center);
+    const auto next = tgm::move_towards(player.center, target, 5.f);
+    return next == tgm::Vec2f{640, 355} ? 0 : 1;
 }
 ```
 
-## Not here
-
-Quaternions, SIMD, and inverses past 4×4. Graphics never needs the last one; the other
-two stay unwritten until something asks for them.
-
-## Build
-
-Header-only — put `include/` on the include path, or:
+With CMake 3.23 or newer, add the source directory to your project and link the interface
+target. Consumers inherit the include path and the C++23 requirement.
 
 ```cmake
-add_subdirectory(terse-tla)
-target_link_libraries(app PRIVATE tla::tla)
+add_subdirectory(thirdparty/terse-game-math)
+target_link_libraries(game PRIVATE tgm::tgm)
 ```
+
+## Conventions
+
+- `Vec<T, N>` and `Mat<T, R, C>` store their components inline. Vectors are columns.
+  Compose transforms as `projection * view * model * point`. Matrix indexing uses
+  `m[row, column]` and storage is column-major.
+- The default matrix is zero. Use `Mat4f::identity()` to start with an identity matrix.
+  Vector multiplication is componentwise. Matrix multiplication is the algebraic product.
+- Angles are in radians. A positive quarter turn maps +X to +Y. In a Y-down window this
+  looks clockwise. For 3D, `look_at` faces −Z in right-handed view space. Projected depth
+  ranges from 0 to 1.
+- Named components, subscripts and columns refer to their owner on lvalues. Temporaries
+  return copies. Only lvalues provide `data()`. Pointers expire with the owner.
+- Arithmetic and geometry use fixed-size values. Formatting via `std::format` or stream
+  insertion may allocate.
+
+## Geometry
+
+The dimension in `Segment<T, N>`, `Line<T, N>`, `Ray<T, N>`, `Triangle<T, N>` and
+`Aabb<T, N>` is the number of coordinates per point. For example, `Triangle3f` is a
+triangle in 3D space. A circle and a sphere each have their own measurements.
+
+| Type | Fields | Operations |
+|---|---|---|
+| `Segment2f`, `Segment3d` | `start`, `end` | `displacement`, `length`, `length_sq`, `at`, `midpoint` |
+| `Ray2f`, `Line3d` | `origin`, `direction` | `at(t)` with non-negative t for rays |
+| `Triangle2f`, `Triangle3d` | `a`, `b`, `c` | `centroid`, `perimeter`, 2D and 3D `area`, 2D `signed_area`, 3D `normal(tri)` |
+| `Aabb2f`, `Aabb3i` | `lower`, `upper` | `center`, `size` |
+| `Rectanglef`, `Rectanglei` | `top_left`, `size` | `left`, `right`, `top`, `bottom`, `center`, `area`, `perimeter` |
+| `Circlef` | `center`, `radius` | `diameter`, `area`, `circumference` |
+| `RegularPolygonf` | `center`, `radius`, `sides`, `rotation` | `vertex(i)`, `area`, `perimeter` |
+| `Spheref` | `center`, `radius` | `diameter`, `surface_area`, `volume` |
+| `Planef` | `point`, `normal` | `signed_distance(plane, point)` |
+
+Use the suffix `f` for float or `d` for double. Rectangles and boxes also support
+32-bit signed integer coordinates with the suffix `i`. Integer centers round towards
+the lower corner. A regular polygon uses its circumradius and the angle of vertex zero
+from +X. Indices start at zero.
+
+### Queries
+
+- `bounds(shape)` returns an axis-aligned box for a circle, sphere, rectangle, segment
+  or triangle.
+- `contains(shape, point)` works on circles, spheres, rectangles, boxes and 2D triangles.
+  Rectangles can contain circles or other rectangles. Boxes can contain other boxes.
+- `intersects(a, b)` accepts pairs of circles, spheres, rectangles, boxes or 2D segments,
+  and circle–rectangle pairs in either order.
+- `closest_point(shape, point)` works on lines, rays, segments, planes, rectangles and
+  boxes. Points inside a rectangle or box stay in place.
+
+Shapes include their boundaries. Tangency, shared endpoints and collinear overlap count
+as intersections. A zero-length segment represents its endpoint. A collapsed 2D triangle
+contains the segment between its extreme vertices. Winding affects the sign of the 2D
+area and the direction of the 3D normal.
+
+Predicates apply no gameplay tolerance. Several float queries widen their intermediate
+calculations to double. These are floating-point tests with finite precision.
+
+## Motion and transforms
+
+- `project` and `reject` split a vector along and perpendicular to an axis.
+  `angle_between` returns the unsigned angle. `signed_angle` gives the 2D turn.
+- `clamp_length` caps magnitude. `move_towards` limits displacement and stops at the
+  target. `rotate_towards` limits the 2D turn and preserves the original speed.
+- `wrap(x, low, high)` uses the half-open interval [low, high). `wrap_angle`,
+  `delta_angle` and `lerp_angle` use [−π, π). A half-turn tie resolves to −π.
+  `inverse_lerp` and `remap` support extrapolation. `smoothstep` and `smootherstep`
+  clamp their input to the interpolation range.
+
+```cpp
+#include <tgm/tgm.h>
+
+auto main() -> int {
+    const auto model = tgm::translation(tgm::Vec2f{10, -5})
+                       * tgm::rotation(tgm::radians(90.f))
+                       * tgm::scale(tgm::Vec2f{2.f});
+    const auto p = tgm::transform_point(model, tgm::Vec2f{1, 0});
+    const auto v = tgm::transform_vector(model, tgm::Vec2f{1, 0});
+    return tgm::approx_eq(p, tgm::Vec2f{10, -3}) && tgm::approx_eq(v, tgm::Vec2f{0, 2})
+           ? 0 : 1;
+}
+```
+
+Affine transformation of a point includes the translation. A direction uses homogeneous
+w = 0. For a perspective projection, multiply a homogeneous point and divide by the
+resulting w explicitly.
+
+## Preconditions
+
+Use finite inputs and representable intermediate results. Validate external data before
+constructing shapes. Debug assertions check internal preconditions.
+
+- Use non-negative radii, extents and motion limits. Order box corners componentwise.
+  Provide at least three sides for a regular polygon.
+- Use nonzero directions for lines and rays, nonzero normals for planes, and nonzero
+  vectors for angles and projection axes. A triangle must have positive area to get
+  a unit normal. Use `normalize_or` if a zero direction is possible.
+- Use distinct source endpoints for `inverse_lerp`, `remap` and ranged `smoothstep`.
+  Use strictly increasing endpoints for `wrap`.
+
+## Migration from TLA
+
+TGM 0.2.0 builds on [TLA 0.1.0](https://github.com/twist347/terse-linear-algebra/tree/51e0773665d68f0e3245b64daf06fd227d30f196).
+Replace `<tla/tla.h>` with `<tgm/tgm.h>`, `tla::` with `tgm::`, and the CMake target
+`tla::tla` with `tgm::tgm`. Keep a named vector or matrix alive when using its data pointer.
+
+## Tests
+
+Use a C++23 compiler supporting explicit object parameters, multidimensional subscripts
+and a standard library with `std::format`. On Linux with Clang 22, run
+
+```sh
+cmake -S . -B build/debug -DCMAKE_CXX_COMPILER=clang++-22 -DCMAKE_BUILD_TYPE=Debug
+cmake --build build/debug --parallel 4
+ctest --test-dir build/debug --output-on-failure
+```
+
+`TGM_BUILD_TEST` defaults to ON for a standalone build and OFF when embedded.
+
+TGM is distributed under the [MIT license](LICENSE).

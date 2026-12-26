@@ -6,16 +6,16 @@
 
 #include <doctest.h>
 
-#include "tla/tla.h"
+#include "tgm/tgm.h"
 
-using tla::Vec2d;
-using tla::Vec2f;
-using tla::Vec2i;
-using tla::Vec3d;
-using tla::Vec3i;
-using tla::Vec4i;
-using tla::Vec3f;
-using tla::Vec4f;
+using tgm::Vec2d;
+using tgm::Vec2f;
+using tgm::Vec2i;
+using tgm::Vec3d;
+using tgm::Vec3i;
+using tgm::Vec4i;
+using tgm::Vec3f;
+using tgm::Vec4f;
 
 namespace {
     constexpr Vec3f g_a{1.f, 2.f, 3.f};
@@ -34,13 +34,13 @@ namespace {
 // test cases below needs libm, a tolerance or std::format -- none constexpr
 
 namespace {
-    static_assert(tla::Number<float> && tla::Number<std::int32_t> && tla::Number<unsigned char>);
-    static_assert(!tla::Number<bool>);
-    static_assert(!tla::Number<char>);
-    static_assert(!tla::Number<wchar_t>);
-    static_assert(!tla::Number<char8_t>);
-    static_assert(!tla::Number<const int>);
-    static_assert(!tla::Number<volatile float>);
+    static_assert(tgm::Number<float> && tgm::Number<std::int32_t> && tgm::Number<unsigned char>);
+    static_assert(!tgm::Number<bool>);
+    static_assert(!tgm::Number<char>);
+    static_assert(!tgm::Number<wchar_t>);
+    static_assert(!tgm::Number<char8_t>);
+    static_assert(!tgm::Number<const int>);
+    static_assert(!tgm::Number<volatile float>);
 
     static_assert(Vec3f{} == Vec3f{0.f, 0.f, 0.f});
     static_assert(Vec3f{2.f} == Vec3f{2.f, 2.f, 2.f});
@@ -56,9 +56,7 @@ namespace {
         return v[2];
     }() == 9.f);
 
-    // contiguity within one vector. the same check on a matrix is impossible
-    // here: walking from one column into the next leaves the array, which a
-    // constant expression may not do. see the runtime case in test_mat.cpp
+    // Each vector stores its components contiguously.
     static_assert(*g_a.data() == 1.f);
     static_assert(&g_a[1] == g_a.data() + 1);
 
@@ -143,24 +141,24 @@ namespace {
     static_assert(saturate(Vec3f{-1.f, 0.5f, 2.f}) == Vec3f{0.f, 0.5f, 1.f});
 
     // approx_eq mixes absolute and relative tolerance
-    static_assert(tla::approx_eq(0.f, g_eps / 2.f));  // near zero the tolerance is absolute
-    static_assert(!tla::approx_eq(0.f, 1e-5f));
+    static_assert(tgm::approx_eq(0.f, g_eps / 2.f));  // near zero the tolerance is absolute
+    static_assert(!tgm::approx_eq(0.f, 1e-5f));
     // one ulp at 1e7 is 1.0, so a purely absolute epsilon would reject the first
-    static_assert(tla::approx_eq(1e7f, 1e7f + 1.f));
-    static_assert(!tla::approx_eq(1e7f, 1e7f + 1e3f));
-    static_assert(tla::approx_eq(g_a, Vec3f{1.f, 2.f, 3.f + g_eps}));
-    static_assert(!tla::approx_eq(g_a, Vec3f{1.f, 2.f, 3.1f}));
+    static_assert(tgm::approx_eq(1e7f, 1e7f + 1.f));
+    static_assert(!tgm::approx_eq(1e7f, 1e7f + 1e3f));
+    static_assert(tgm::approx_eq(g_a, Vec3f{1.f, 2.f, 3.f + g_eps}));
+    static_assert(!tgm::approx_eq(g_a, Vec3f{1.f, 2.f, 3.1f}));
 
     // the alias families, so that every one of them is instantiated at least once
     static_assert(Vec3i{1, 2, 3} + Vec3i{1, 1, 1} == Vec3i{2, 3, 4});
     static_assert(dot(Vec4i{1, 2, 3, 4}, Vec4i{1, 1, 1, 1}) == 10);
     static_assert(cross(Vec3i{1, 0, 0}, Vec3i{0, 1, 0}) == Vec3i{0, 0, 1});
     static_assert(lerp(Vec3d{}, Vec3d{1.0, 2.0, 3.0}, 0.5) == Vec3d{0.5, 1.0, 1.5});
-    static_assert(tla::approx_eq(Vec3d{1.0, 2.0, 3.0}, Vec3d{1.0, 2.0, 3.0}));
+    static_assert(tgm::approx_eq(Vec3d{1.0, 2.0, 3.0}, Vec3d{1.0, 2.0, 3.0}));
 
-    static_assert(tla::approx_eq(tla::radians(180.f), std::numbers::pi_v<float>));
-    static_assert(tla::approx_eq(tla::degrees(std::numbers::pi_v<float>), 180.f));
-    static_assert(tla::approx_eq(tla::degrees(tla::radians(37.f)), 37.f));
+    static_assert(tgm::approx_eq(tgm::radians(180.f), std::numbers::pi_v<float>));
+    static_assert(tgm::approx_eq(tgm::degrees(std::numbers::pi_v<float>), 180.f));
+    static_assert(tgm::approx_eq(tgm::degrees(tgm::radians(37.f)), 37.f));
 }
 
 // ============================================================================
@@ -168,26 +166,26 @@ namespace {
 // ============================================================================
 
 TEST_CASE("vec: 2D headings use radians measured from positive X") {
-    const float quarter = tla::radians(90.f);
-    CHECK(tla::approx_eq(tla::from_angle(quarter), Vec2f{0.f, 1.f}, g_eps));
-    CHECK(tla::approx_eq(tla::angle(Vec2f{0.f, -3.f}), -quarter, g_eps));
-    CHECK(tla::approx_eq(tla::angle(Vec2f{-1.f, 1.f}), tla::radians(135.f), g_eps));
+    const float quarter = tgm::radians(90.f);
+    CHECK(tgm::approx_eq(tgm::from_angle(quarter), Vec2f{0.f, 1.f}, g_eps));
+    CHECK(tgm::approx_eq(tgm::angle(Vec2f{0.f, -3.f}), -quarter, g_eps));
+    CHECK(tgm::approx_eq(tgm::angle(Vec2f{-1.f, 1.f}), tgm::radians(135.f), g_eps));
 
-    const double a = tla::radians(-143.0);
-    const auto dir = tla::from_angle(a);
-    CHECK(tla::approx_eq(tla::length(dir), 1.0, 1e-12));
-    CHECK(tla::approx_eq(tla::angle(dir), a, 1e-12));
+    const double a = tgm::radians(-143.0);
+    const auto dir = tgm::from_angle(a);
+    CHECK(tgm::approx_eq(tgm::length(dir), 1.0, 1e-12));
+    CHECK(tgm::approx_eq(tgm::angle(dir), a, 1e-12));
 }
 
 TEST_CASE("vec: rotating a 2D vector preserves its length and agrees with perp") {
     constexpr Vec2f v{3.f, -4.f};
-    CHECK(tla::approx_eq(tla::rotate(v, tla::radians(90.f)), tla::perp(v), g_eps));
-    CHECK(tla::rotate(Vec2f{}, 1.f) == Vec2f{});
+    CHECK(tgm::approx_eq(tgm::rotate(v, tgm::radians(90.f)), tgm::perp(v), g_eps));
+    CHECK(tgm::rotate(Vec2f{}, 1.f) == Vec2f{});
 
-    const auto a = tla::radians(37.f);
-    const auto rotated = tla::rotate(v, a);
-    CHECK(tla::approx_eq(tla::length(rotated), tla::length(v), g_eps));
-    CHECK(tla::approx_eq(tla::rotate(rotated, -a), v, g_eps));
+    const auto a = tgm::radians(37.f);
+    const auto rotated = tgm::rotate(v, a);
+    CHECK(tgm::approx_eq(tgm::length(rotated), tgm::length(v), g_eps));
+    CHECK(tgm::approx_eq(tgm::rotate(rotated, -a), v, g_eps));
 }
 
 TEST_CASE("vec: length and normalization") {

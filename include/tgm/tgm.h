@@ -1,23 +1,45 @@
 #pragma once
 
+// Terse Game Math 0.2.0. Copyright (c) 2026 twist347.
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in all
+// copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+
+#include <algorithm>
 #include <array>
+#include <cassert>
 #include <cmath>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <format>
-#include <string>
-#include <type_traits>
-#include <cassert>
 #include <limits>
 #include <numbers>
+#include <numeric>
 #include <ostream>
+#include <string>
+#include <tuple>
+#include <type_traits>
 
 // ============================================================================
 // concepts
 // ============================================================================
 
-namespace tla::detail {
+namespace tgm::detail {
     template<typename T>
     concept Character = std::same_as<T, char> || std::same_as<T, wchar_t>
                         || std::same_as<T, char8_t> || std::same_as<T, char16_t>
@@ -25,9 +47,23 @@ namespace tla::detail {
 
     template<typename T>
     concept Plain = std::same_as<T, std::remove_cv_t<T> >;
+
+    // Widen float inputs before differences, products and radius sums.
+    template<typename T>
+    using Wide = std::common_type_t<T, double>;
+
+    // Lvalues lend their elements. A temporary returns an independent copy.
+    template<typename Owner, typename Element>
+    [[nodiscard]] constexpr auto element(Element &value) noexcept -> decltype(auto) {
+        if constexpr (std::is_lvalue_reference_v<Owner>) {
+            return (value);
+        } else {
+            return std::remove_cv_t<Element>{value};
+        }
+    }
 }
 
-namespace tla {
+namespace tgm {
     template<typename T>
     concept Integral = std::integral<T> && !std::same_as<T, bool>
                        && !detail::Character<T> && detail::Plain<T>;
@@ -40,10 +76,91 @@ namespace tla {
 }
 
 // ============================================================================
+// scalars and angles
+// ============================================================================
+
+namespace tgm {
+    template<Floating T>
+    inline constexpr T pi = std::numbers::pi_v<T>;
+
+    template<Floating T>
+    inline constexpr T tau = T{2} * pi<T>;
+
+    template<Floating T>
+    [[nodiscard]] constexpr auto saturate(T x) noexcept -> T {
+        return std::clamp(x, T{0}, T{1});
+    }
+
+    // Both interpolation functions allow extrapolation and reversed ranges.
+    template<Floating T>
+    [[nodiscard]] constexpr auto inverse_lerp(T a, T b, T x) noexcept -> T {
+        assert(a != b);
+        return (x - a) / (b - a);
+    }
+
+    template<Floating T>
+    [[nodiscard]] constexpr auto remap(T x, T from, T to, T low, T high) noexcept -> T {
+        return std::lerp(low, high, inverse_lerp(from, to, x));
+    }
+
+    template<Floating T>
+    [[nodiscard]] constexpr auto smoothstep(T t) noexcept -> T {
+        t = saturate(t);
+        return t * t * (T{3} - T{2} * t);
+    }
+
+    template<Floating T>
+    [[nodiscard]] constexpr auto smoothstep(T a, T b, T x) noexcept -> T {
+        return smoothstep(inverse_lerp(a, b, x));
+    }
+
+    template<Floating T>
+    [[nodiscard]] constexpr auto smootherstep(T t) noexcept -> T {
+        t = saturate(t);
+        // Evaluate near zero to avoid cancellation and overshoot near one.
+        const auto x = t > T{0.5} ? T{1} - t : t;
+        const auto value = x * x * x * (x * (x * T{6} - T{15}) + T{10});
+        return t > T{0.5} ? T{1} - value : value;
+    }
+
+    // Wrap into [low, high). Preserve values already in range, including small angles.
+    template<Floating T>
+    [[nodiscard]] auto wrap(T x, T low, T high) noexcept -> T {
+        assert(low < high);
+        if (x >= low && x < high) {
+            return x;
+        }
+        const auto offset = std::fmod(x - low, high - low);
+        const auto result = offset < T{} ? high + offset : low + offset;
+        return result < high ? result : low;
+    }
+
+    template<Floating T>
+    [[nodiscard]] auto wrap_angle(T angle) noexcept -> T {
+        const auto a = std::fmod(angle, tau<T>);
+        if (a < -pi<T>) {
+            return a + tau<T>;
+        }
+        return a >= pi<T> ? a - tau<T> : a;
+    }
+
+    // Shortest signed turn in [-pi, pi). An exact half-turn goes towards -pi.
+    template<Floating T>
+    [[nodiscard]] auto delta_angle(T from, T to) noexcept -> T {
+        return wrap_angle(to - from);
+    }
+
+    template<Floating T>
+    [[nodiscard]] auto lerp_angle(T from, T to, T t) noexcept -> T {
+        return wrap_angle(from + delta_angle(from, to) * t);
+    }
+}
+
+// ============================================================================
 // vec
 // ============================================================================
 
-namespace tla {
+namespace tgm {
     template<Number T, std::size_t N>
         requires (N > 0)
     class Vec {
@@ -72,24 +189,28 @@ namespace tla {
             return result;
         }
 
-        [[nodiscard]] constexpr auto x(this auto &&self) noexcept -> auto & {
-            return self.m_data[0];
+        [[nodiscard]] constexpr auto x(this auto &&self) noexcept -> decltype(auto) {
+            return detail::element<decltype(self)>(self.m_data[0]);
         }
 
-        [[nodiscard]] constexpr auto y(this auto &&self) noexcept -> auto & requires (N > 1) {
-            return self.m_data[1];
+        [[nodiscard]] constexpr auto y(this auto &&self) noexcept -> decltype(auto)
+            requires (N > 1) {
+            return detail::element<decltype(self)>(self.m_data[1]);
         }
 
-        [[nodiscard]] constexpr auto z(this auto &&self) noexcept -> auto & requires (N > 2) {
-            return self.m_data[2];
+        [[nodiscard]] constexpr auto z(this auto &&self) noexcept -> decltype(auto)
+            requires (N > 2) {
+            return detail::element<decltype(self)>(self.m_data[2]);
         }
 
-        [[nodiscard]] constexpr auto w(this auto &&self) noexcept -> auto & requires (N > 3) {
-            return self.m_data[3];
+        [[nodiscard]] constexpr auto w(this auto &&self) noexcept -> decltype(auto)
+            requires (N > 3) {
+            return detail::element<decltype(self)>(self.m_data[3]);
         }
 
-        [[nodiscard]] constexpr auto operator[](this auto &&self, std::size_t i) noexcept -> auto & {
-            return self.m_data[i];
+        [[nodiscard]] constexpr auto operator[](this auto &&self, std::size_t i) noexcept
+            -> decltype(auto) {
+            return detail::element<decltype(self)>(self.m_data[i]);
         }
 
         template<std::size_t... Is>
@@ -203,15 +324,17 @@ namespace tla {
         [[nodiscard]] constexpr auto operator==(const Vec &) const noexcept -> bool = default;
 
         // contiguity is a hard invariant: GPU upload relies on it
-        [[nodiscard]] constexpr auto data(this auto &&self) noexcept -> auto * {
+        [[nodiscard]] constexpr auto data(this auto &&self) noexcept -> auto *
+            requires std::is_lvalue_reference_v<decltype(self)> {
             static_assert(sizeof(Vec) == sizeof(T) * N, "padded vector: storage is not contiguous");
             return self.m_data.data();
         }
 
         // for structure binding
         template<std::size_t I>
-        [[nodiscard]] constexpr auto get(this auto &&self) noexcept -> auto & {
-            return self.m_data[I];
+        [[nodiscard]] constexpr auto get(this auto &&self) noexcept -> decltype(auto) {
+            static_assert(I < N);
+            return detail::element<decltype(self)>(self.m_data[I]);
         }
     };
 
@@ -231,7 +354,10 @@ namespace tla {
     }
 
     template<Number T>
-    [[nodiscard]] constexpr auto cross(const Vec<T, 3> &a, const Vec<T, 3> &b) noexcept -> Vec<T, 3> {
+    [[nodiscard]] constexpr auto cross(
+        const Vec<T, 3> &a,
+        const Vec<T, 3> &b
+    ) noexcept -> Vec<T, 3> {
         return {
             a.y() * b.z() - a.z() * b.y(),
             a.z() * b.x() - a.x() * b.z(),
@@ -270,10 +396,22 @@ namespace tla {
     // not constexpr: std::sqrt becomes constexpr only in C++26.
     template<Floating T, std::size_t N>
     [[nodiscard]] auto length(const Vec<T, N> &v) noexcept -> T {
-        return std::sqrt(length_sq(v));
+        const auto squared = length_sq(v);
+        if (std::isnormal(squared)) {
+            return std::sqrt(squared);
+        }
+        // The norm may be representable even when its square overflows or underflows.
+        T scale{};
+        for (std::size_t i = 0; i < N; ++i) {
+            scale = std::max(scale, std::abs(v[i]));
+        }
+        if (scale == T{} || !std::isfinite(scale)) {
+            return std::sqrt(squared);
+        }
+        return scale * std::sqrt(length_sq(v / scale));
     }
 
-    // the threshold is the smallest normal: below it the length is denormal and the division is garbage
+    // Require a normal, nonzero length for division.
     template<Floating T, std::size_t N>
     [[nodiscard]] auto normalize(const Vec<T, N> &v) noexcept -> Vec<T, N> {
         const auto l = length(v);
@@ -282,7 +420,10 @@ namespace tla {
     }
 
     template<Floating T, std::size_t N>
-    [[nodiscard]] auto normalize_or(const Vec<T, N> &v, const Vec<T, N> &fallback) noexcept -> Vec<T, N> {
+    [[nodiscard]] auto normalize_or(
+        const Vec<T, N> &v,
+        const Vec<T, N> &fallback
+    ) noexcept -> Vec<T, N> {
         const auto l = length(v);
         return l >= std::numeric_limits<T>::min() ? v / l : fallback;
     }
@@ -299,14 +440,25 @@ namespace tla {
 
     // GLSL convention: v is the incident vector, n is normalized
     template<Floating T, std::size_t N>
-    [[nodiscard]] constexpr auto reflect(const Vec<T, N> &v, const Vec<T, N> &n) noexcept -> Vec<T, N> {
+    [[nodiscard]] constexpr auto reflect(
+        const Vec<T, N> &v,
+        const Vec<T, N> &n
+    ) noexcept -> Vec<T, N> {
         return v - n * (T{2} * dot(v, n));
     }
 
     // Floating only: an integral t takes just 0 and 1
     template<Floating T, std::size_t N>
-    [[nodiscard]] constexpr auto lerp(const Vec<T, N> &a, const Vec<T, N> &b, T t) noexcept -> Vec<T, N> {
-        return a + (b - a) * t;
+    [[nodiscard]] constexpr auto lerp(
+        const Vec<T, N> &a,
+        const Vec<T, N> &b,
+        T t
+    ) noexcept -> Vec<T, N> {
+        Vec<T, N> result;
+        for (std::size_t i = 0; i < N; ++i) {
+            result[i] = std::lerp(a[i], b[i], t);
+        }
+        return result;
     }
 
     template<Number T, std::size_t N>
@@ -412,6 +564,84 @@ namespace tla {
 }
 
 // ============================================================================
+// projections, angles and bounded motion
+// ============================================================================
+
+namespace tgm::detail {
+    template<Floating T, std::size_t N>
+    [[nodiscard]] constexpr auto projection_parameter(
+        const Vec<T, N> &offset,
+        const Vec<T, N> &direction
+    ) noexcept -> Wide<T> {
+        const auto axis = direction.template cast<Wide<T>>();
+        const auto squared = length_sq(axis);
+        assert(squared > 0);
+        return dot(offset.template cast<Wide<T>>(), axis) / squared;
+    }
+}
+
+namespace tgm {
+    template<Floating T, std::size_t N>
+    [[nodiscard]] constexpr auto project(const Vec<T, N> &v, const Vec<T, N> &onto) noexcept
+        -> Vec<T, N> {
+        const auto t = detail::projection_parameter(v, onto);
+        return (onto.template cast<detail::Wide<T>>() * t).template cast<T>();
+    }
+
+    template<Floating T, std::size_t N>
+    [[nodiscard]] constexpr auto reject(const Vec<T, N> &v, const Vec<T, N> &from) noexcept
+        -> Vec<T, N> {
+        return v - project(v, from);
+    }
+
+    template<Floating T, std::size_t N>
+    [[nodiscard]] auto angle_between(const Vec<T, N> &a, const Vec<T, N> &b) noexcept -> T {
+        const auto u = normalize(a);
+        const auto v = normalize(b);
+        return T{2} * std::atan2(length(u - v), length(u + v));
+    }
+
+    template<Floating T>
+    [[nodiscard]] auto signed_angle(const Vec<T, 2> &from, const Vec<T, 2> &to) noexcept -> T {
+        const auto a = from.template cast<detail::Wide<T>>();
+        const auto b = to.template cast<detail::Wide<T>>();
+        assert(length_sq(a) > 0 && length_sq(b) > 0);
+        return wrap_angle(static_cast<T>(std::atan2(cross(a, b), dot(a, b))));
+    }
+
+    template<Floating T, std::size_t N>
+    [[nodiscard]] auto clamp_length(const Vec<T, N> &v, T limit) noexcept -> Vec<T, N> {
+        assert(limit >= T{});
+        const T size = length(v);
+        return size > limit ? v * (limit / size) : v;
+    }
+
+    template<Floating T, std::size_t N>
+    [[nodiscard]] auto move_towards(
+        const Vec<T, N> &from,
+        const Vec<T, N> &to,
+        T max_distance
+    ) noexcept -> Vec<T, N> {
+        assert(max_distance >= T{});
+        const auto delta = to - from;
+        const T size = length(delta);
+        return size <= max_distance ? to : from + delta * (max_distance / size);
+    }
+
+    // Turn towards a nonzero direction, preserving the length of the source vector.
+    template<Floating T>
+    [[nodiscard]] auto rotate_towards(
+        const Vec<T, 2> &from,
+        const Vec<T, 2> &to,
+        T max_angle
+    ) noexcept -> Vec<T, 2> {
+        assert(max_angle >= T{});
+        const T delta = signed_angle(from, to);
+        return rotate(from, std::clamp(delta, -max_angle, max_angle));
+    }
+}
+
+// ============================================================================
 // mat
 // ============================================================================
 
@@ -421,7 +651,7 @@ namespace tla {
 //   - depth in [0, 1] (native to Vulkan and D3D; GL needs glClipControl, 4.5+)
 //   - angles in radians
 
-namespace tla {
+namespace tgm {
     template<Number T, std::size_t R, std::size_t C>
         requires (R > 0 && C > 0)
     class Mat {
@@ -445,7 +675,8 @@ namespace tla {
             return res;
         }
 
-        [[nodiscard]] static constexpr auto diagonal(const Vec<T, R> &d) noexcept -> Mat requires (R == C) {
+        [[nodiscard]] static constexpr auto diagonal(const Vec<T, R> &d) noexcept -> Mat
+            requires (R == C) {
             Mat res;
             for (std::size_t i = 0; i < R; ++i) {
                 res.m_cols[i][i] = d[i];
@@ -453,8 +684,9 @@ namespace tla {
             return res;
         }
 
-        [[nodiscard]] constexpr auto col(this auto &&self, std::size_t c) noexcept -> auto & {
-            return self.m_cols[c];
+        [[nodiscard]] constexpr auto col(this auto &&self, std::size_t c) noexcept
+            -> decltype(auto) {
+            return detail::element<decltype(self)>(self.m_cols[c]);
         }
 
         // by value: a row is not contiguous under column-major storage
@@ -468,13 +700,18 @@ namespace tla {
 
         // math index order. no single-argument [] on purpose: that one
         // is what breeds the M[c][r] confusion
-        [[nodiscard]] constexpr auto operator[](this auto &&self, std::size_t r, std::size_t c) noexcept -> auto & {
-            return self.m_cols[c][r];
+        [[nodiscard]] constexpr auto operator[](
+            this auto &&self,
+            std::size_t r,
+            std::size_t c
+        ) noexcept -> decltype(auto) {
+            return detail::element<decltype(self)>(self.m_cols[c][r]);
         }
 
         // contiguity is a hard invariant: GPU upload relies on it
-        [[nodiscard]] constexpr auto data(this auto &&self) noexcept -> auto * {
-            static_assert(sizeof(Mat) == sizeof(T) * R * C, "padded columns: storage is not contiguous");
+        [[nodiscard]] constexpr auto data(this auto &&self) noexcept -> auto *
+            requires std::is_lvalue_reference_v<decltype(self)> {
+            static_assert(sizeof(Mat) == sizeof(T) * R * C, "matrix columns must be contiguous");
             return self.m_cols[0].data();
         }
 
@@ -561,7 +798,7 @@ namespace tla {
     };
 }
 
-namespace tla::detail {
+namespace tgm::detail {
     // inverse == adjugate / det. shared so that inverse and inverse_or
     // do not each roll their own copy
     template<Number T, std::size_t N>
@@ -620,10 +857,13 @@ namespace tla::detail {
     }
 }
 
-namespace tla {
+namespace tgm {
     // a linear combination of columns is the definition of M * v
     template<Number T, std::size_t R, std::size_t C>
-    [[nodiscard]] constexpr auto operator*(const Mat<T, R, C> &m, const Vec<T, C> &v) noexcept -> Vec<T, R> {
+    [[nodiscard]] constexpr auto operator*(
+        const Mat<T, R, C> &m,
+        const Vec<T, C> &v
+    ) noexcept -> Vec<T, R> {
         Vec<T, R> res;
         for (std::size_t c = 0; c < C; ++c) {
             res += m.col(c) * v[c];
@@ -634,7 +874,10 @@ namespace tla {
     // each column of the result is one matvec.
     // NOTE: * on matrices is the matrix product, not componentwise as it is on Vec.
     template<Number T, std::size_t R, std::size_t K, std::size_t C>
-    [[nodiscard]] constexpr auto operator*(const Mat<T, R, K> &a, const Mat<T, K, C> &b) noexcept -> Mat<T, R, C> {
+    [[nodiscard]] constexpr auto operator*(
+        const Mat<T, R, K> &a,
+        const Mat<T, K, C> &b
+    ) noexcept -> Mat<T, R, C> {
         Mat<T, R, C> res;
         for (std::size_t c = 0; c < C; ++c) {
             res.col(c) = a * b.col(c);
@@ -862,7 +1105,7 @@ namespace tla {
     // fovy is the full vertical field of view in radians.
     template<Floating T>
     [[nodiscard]] auto perspective(T fovy, T aspect, T z_near, T z_far) noexcept -> Mat<T, 4, 4> {
-        assert(fovy > T{0} && fovy < std::numbers::pi_v<T> && "perspective: fovy is outside (0, pi)");
+        assert(fovy > T{0} && fovy < pi<T> && "perspective: fovy is outside (0, pi)");
         assert(aspect > T{0} && "perspective: aspect is not positive");
         assert(z_near > T{0} && "perspective: z_near is not positive");
         assert(z_far > z_near && "perspective: z_far is not beyond z_near");
@@ -878,7 +1121,14 @@ namespace tla {
     }
 
     template<Floating T>
-    [[nodiscard]] constexpr auto ortho(T l, T r, T b, T t, T z_near, T z_far) noexcept -> Mat<T, 4, 4> {
+    [[nodiscard]] constexpr auto ortho(
+        T l,
+        T r,
+        T b,
+        T t,
+        T z_near,
+        T z_far
+    ) noexcept -> Mat<T, 4, 4> {
         // only non-degeneracy is required. an inverted range is the usual way to
         // flip an axis -- ortho(0, w, h, 0, ...) is y-down screen space
         assert(r != l && t != b && z_far != z_near && "ortho: degenerate range");
@@ -926,17 +1176,543 @@ namespace tla {
 }
 
 // ============================================================================
-// structure bindings
+// geometry shared across dimensions
 // ============================================================================
 
-template<tla::Number T, std::size_t N>
+namespace tgm {
+    template<Floating T, std::size_t N>
+    struct Segment {
+        Vec<T, N> start{};
+        Vec<T, N> end{};
+
+        [[nodiscard]] constexpr auto displacement() const noexcept -> Vec<T, N> {
+            return end - start;
+        }
+
+        [[nodiscard]] constexpr auto length_sq() const noexcept -> T {
+            return tgm::distance_sq(start, end);
+        }
+
+        [[nodiscard]] auto length() const noexcept -> T {
+            return tgm::distance(start, end);
+        }
+
+        [[nodiscard]] constexpr auto at(T t) const noexcept -> Vec<T, N> {
+            return lerp(start, end, t);
+        }
+
+        [[nodiscard]] constexpr auto midpoint() const noexcept -> Vec<T, N> {
+            return at(T{0.5});
+        }
+    };
+
+    // Both lines and rays use a nonzero direction of arbitrary length.
+    template<Floating T, std::size_t N>
+    struct Line {
+        Vec<T, N> origin{};
+        Vec<T, N> direction{};
+
+        [[nodiscard]] constexpr auto at(T t) const noexcept -> Vec<T, N> {
+            return origin + direction * t;
+        }
+    };
+
+    template<Floating T, std::size_t N>
+    struct Ray {
+        Vec<T, N> origin{};
+        Vec<T, N> direction{};
+
+        [[nodiscard]] constexpr auto at(T t) const noexcept -> Vec<T, N> {
+            assert(t >= T{});
+            return origin + direction * t;
+        }
+    };
+
+    template<Floating T, std::size_t N>
+        requires (N >= 2)
+    struct Triangle {
+        Vec<T, N> a{};
+        Vec<T, N> b{};
+        Vec<T, N> c{};
+
+        [[nodiscard]] constexpr auto centroid() const noexcept -> Vec<T, N> {
+            return (a + b + c) / T{3};
+        }
+
+        [[nodiscard]] auto perimeter() const noexcept -> T {
+            return distance(a, b) + distance(b, c) + distance(c, a);
+        }
+
+        [[nodiscard]] constexpr auto signed_area() const noexcept -> T requires (N == 2) {
+            return cross(b - a, c - a) / T{2};
+        }
+
+        [[nodiscard]] constexpr auto area() const noexcept -> T requires (N == 2) {
+            const auto value = signed_area();
+            return value < T{} ? -value : value;
+        }
+
+        [[nodiscard]] auto area() const noexcept -> T requires (N == 3) {
+            return length(cross(b - a, c - a)) / T{2};
+        }
+    };
+
+    // The winding determines the direction. Requires a non-degenerate triangle.
+    template<Floating T>
+    [[nodiscard]] auto normal(const Triangle<T, 3> &triangle) noexcept -> Vec<T, 3> {
+        const auto ab = triangle.b - triangle.a;
+        const auto ac = triangle.c - triangle.a;
+        return normalize(cross(ab, ac));
+    }
+
+    // Closed, axis-aligned bounds. Each lower coordinate must be <= its upper coordinate.
+    template<Number T, std::size_t N>
+    struct Aabb {
+        Vec<T, N> lower{};
+        Vec<T, N> upper{};
+
+        [[nodiscard]] constexpr auto size() const noexcept -> Vec<T, N> {
+            return upper - lower;
+        }
+
+        [[nodiscard]] constexpr auto center() const noexcept -> Vec<T, N> {
+            Vec<T, N> result;
+            for (std::size_t i = 0; i < N; ++i) {
+                result[i] = std::midpoint(lower[i], upper[i]);
+            }
+            return result;
+        }
+    };
+
+    using Segment2f = Segment<float, 2>;
+    using Segment3f = Segment<float, 3>;
+    using Segment2d = Segment<double, 2>;
+    using Segment3d = Segment<double, 3>;
+    using Ray2f = Ray<float, 2>;
+    using Ray3f = Ray<float, 3>;
+    using Ray2d = Ray<double, 2>;
+    using Ray3d = Ray<double, 3>;
+    using Line2f = Line<float, 2>;
+    using Line3f = Line<float, 3>;
+    using Line2d = Line<double, 2>;
+    using Line3d = Line<double, 3>;
+    using Triangle2f = Triangle<float, 2>;
+    using Triangle3f = Triangle<float, 3>;
+    using Triangle2d = Triangle<double, 2>;
+    using Triangle3d = Triangle<double, 3>;
+    using Aabb2f = Aabb<float, 2>;
+    using Aabb3f = Aabb<float, 3>;
+    using Aabb2d = Aabb<double, 2>;
+    using Aabb3d = Aabb<double, 3>;
+    using Aabb2i = Aabb<std::int32_t, 2>;
+    using Aabb3i = Aabb<std::int32_t, 3>;
+}
+
+// ============================================================================
+// planar shapes
+// ============================================================================
+
+namespace tgm {
+    template<Floating T>
+    struct Circle {
+        Vec<T, 2> center{};
+        T radius{};
+
+        [[nodiscard]] constexpr auto diameter() const noexcept -> T {
+            return T{2} * radius;
+        }
+
+        [[nodiscard]] constexpr auto area() const noexcept -> T {
+            return pi<T> * radius * radius;
+        }
+
+        [[nodiscard]] constexpr auto circumference() const noexcept -> T {
+            return tau<T> * radius;
+        }
+    };
+
+    // Screen coordinates with positive Y downwards and non-negative extents.
+    template<Number T>
+    struct Rectangle {
+        Vec<T, 2> top_left{};
+        Vec<T, 2> size{};
+
+        [[nodiscard]] constexpr auto left() const noexcept -> T {
+            return top_left.x();
+        }
+
+        [[nodiscard]] constexpr auto top() const noexcept -> T {
+            return top_left.y();
+        }
+
+        [[nodiscard]] constexpr auto right() const noexcept -> T {
+            return left() + size.x();
+        }
+
+        [[nodiscard]] constexpr auto bottom() const noexcept -> T {
+            return top() + size.y();
+        }
+
+        [[nodiscard]] constexpr auto center() const noexcept -> Vec<T, 2> {
+            return top_left + size / T{2};
+        }
+
+        [[nodiscard]] constexpr auto area() const noexcept -> T {
+            return size.x() * size.y();
+        }
+
+        [[nodiscard]] constexpr auto perimeter() const noexcept -> T {
+            return T{2} * (size.x() + size.y());
+        }
+    };
+
+    // Circumradius and angle of vertex zero from +X, in radians.
+    template<Floating T>
+    struct RegularPolygon {
+        Vec<T, 2> center{};
+        T radius{};
+        std::size_t sides{3};
+        T rotation{};
+
+        [[nodiscard]] auto vertex(std::size_t index) const noexcept -> Vec<T, 2> {
+            assert(sides >= 3 && index < sides && radius >= T{});
+            const T step = tau<T> / static_cast<T>(sides);
+            return center + from_angle(rotation + step * static_cast<T>(index)) * radius;
+        }
+
+        [[nodiscard]] auto area() const noexcept -> T {
+            assert(sides >= 3 && radius >= T{});
+            const auto n = static_cast<T>(sides);
+            return n * radius * radius * std::sin(tau<T> / n) / T{2};
+        }
+
+        [[nodiscard]] auto perimeter() const noexcept -> T {
+            assert(sides >= 3 && radius >= T{});
+            const auto n = static_cast<T>(sides);
+            return T{2} * n * radius * std::sin(pi<T> / n);
+        }
+    };
+
+    using Circlef = Circle<float>;
+    using Circled = Circle<double>;
+    using Rectanglef = Rectangle<float>;
+    using Rectangled = Rectangle<double>;
+    using Rectanglei = Rectangle<std::int32_t>;
+    using RegularPolygonf = RegularPolygon<float>;
+    using RegularPolygond = RegularPolygon<double>;
+}
+
+// ============================================================================
+// spatial shapes
+// ============================================================================
+
+namespace tgm {
+    template<Floating T>
+    struct Sphere {
+        Vec<T, 3> center{};
+        T radius{};
+
+        [[nodiscard]] constexpr auto diameter() const noexcept -> T {
+            return T{2} * radius;
+        }
+
+        [[nodiscard]] constexpr auto surface_area() const noexcept -> T {
+            return T{4} * pi<T> * radius * radius;
+        }
+
+        [[nodiscard]] constexpr auto volume() const noexcept -> T {
+            return surface_area() * radius / T{3};
+        }
+    };
+
+    // The normal points to the positive half-space and need not be unit length.
+    template<Floating T>
+    struct Plane {
+        Vec<T, 3> point{};
+        Vec<T, 3> normal{T{}, T{}, T{1}};
+    };
+
+    using Spheref = Sphere<float>;
+    using Sphered = Sphere<double>;
+    using Planef = Plane<float>;
+    using Planed = Plane<double>;
+}
+
+// ============================================================================
+// bounds and closest points
+// ============================================================================
+
+namespace tgm {
+    template<Number T>
+    [[nodiscard]] constexpr auto bounds(const Rectangle<T> &rect) noexcept -> Aabb<T, 2> {
+        assert(rect.size.x() >= T{} && rect.size.y() >= T{});
+        return {rect.top_left, rect.top_left + rect.size};
+    }
+
+    template<Floating T>
+    [[nodiscard]] constexpr auto bounds(const Circle<T> &circle) noexcept -> Aabb<T, 2> {
+        assert(circle.radius >= T{});
+        const Vec<T, 2> extent{circle.radius};
+        return {circle.center - extent, circle.center + extent};
+    }
+
+    template<Floating T>
+    [[nodiscard]] constexpr auto bounds(const Sphere<T> &sphere) noexcept -> Aabb<T, 3> {
+        assert(sphere.radius >= T{});
+        const Vec<T, 3> extent{sphere.radius};
+        return {sphere.center - extent, sphere.center + extent};
+    }
+
+    template<Floating T, std::size_t N>
+    [[nodiscard]] constexpr auto bounds(const Segment<T, N> &segment) noexcept -> Aabb<T, N> {
+        return {min(segment.start, segment.end), max(segment.start, segment.end)};
+    }
+
+    template<Floating T, std::size_t N>
+    [[nodiscard]] constexpr auto bounds(const Triangle<T, N> &tri) noexcept -> Aabb<T, N> {
+        return {min(min(tri.a, tri.b), tri.c), max(max(tri.a, tri.b), tri.c)};
+    }
+
+    template<Number T, std::size_t N>
+    [[nodiscard]] constexpr auto closest_point(
+        const Aabb<T, N> &box,
+        const Vec<T, N> &point
+    ) noexcept -> Vec<T, N> {
+        return clamp(point, box.lower, box.upper);
+    }
+
+    template<Number T>
+    [[nodiscard]] constexpr auto closest_point(
+        const Rectangle<T> &rect,
+        const Vec<T, 2> &point
+    ) noexcept -> Vec<T, 2> {
+        return closest_point(bounds(rect), point);
+    }
+
+    template<Floating T, std::size_t N>
+    [[nodiscard]] constexpr auto closest_point(
+        const Line<T, N> &line,
+        const Vec<T, N> &point
+    ) noexcept -> Vec<T, N> {
+        return line.origin + project(point - line.origin, line.direction);
+    }
+
+    template<Floating T, std::size_t N>
+    [[nodiscard]] constexpr auto closest_point(
+        const Ray<T, N> &ray,
+        const Vec<T, N> &point
+    ) noexcept -> Vec<T, N> {
+        const auto t = detail::projection_parameter(point - ray.origin, ray.direction);
+        if (t <= 0) {
+            return ray.origin;
+        }
+        return ray.origin + (ray.direction.template cast<detail::Wide<T>>() * t).template cast<T>();
+    }
+
+    template<Floating T, std::size_t N>
+    [[nodiscard]] constexpr auto closest_point(
+        const Segment<T, N> &segment,
+        const Vec<T, N> &point
+    ) noexcept -> Vec<T, N> {
+        if (segment.start == segment.end) {
+            return segment.start;
+        }
+        const auto t = detail::projection_parameter(point - segment.start, segment.displacement());
+        return segment.at(static_cast<T>(saturate(t)));
+    }
+
+    template<Floating T>
+    [[nodiscard]] constexpr auto closest_point(
+        const Plane<T> &plane,
+        const Vec<T, 3> &point
+    ) noexcept -> Vec<T, 3> {
+        return point - project(point - plane.point, plane.normal);
+    }
+
+    template<Floating T>
+    [[nodiscard]] auto signed_distance(
+        const Plane<T> &plane,
+        const Vec<T, 3> &point
+    ) noexcept -> T {
+        return dot(point - plane.point, normalize(plane.normal));
+    }
+}
+
+// ============================================================================
+// closed-set queries, including boundaries and tangency
+// ============================================================================
+
+namespace tgm::detail {
+    template<Floating T, std::size_t N>
+    [[nodiscard]] constexpr auto within_radius(
+        const Vec<T, N> &a,
+        const Vec<T, N> &b,
+        Wide<T> radius
+    ) noexcept -> bool {
+        assert(radius >= 0);
+        return distance_sq(a.template cast<Wide<T>>(), b.template cast<Wide<T>>())
+               <= radius * radius;
+    }
+
+    template<Floating T>
+    [[nodiscard]] constexpr auto orientation(
+        const Vec<T, 2> &a,
+        const Vec<T, 2> &b,
+        const Vec<T, 2> &p
+    ) noexcept -> int {
+        const auto origin = a.template cast<Wide<T>>();
+        const auto ab = b.template cast<Wide<T>>() - origin;
+        const auto ap = p.template cast<Wide<T>>() - origin;
+        const auto sign = cross(ab, ap);
+        return (sign > 0) - (sign < 0);
+    }
+}
+
+namespace tgm {
+    template<Number T, std::size_t N>
+    [[nodiscard]] constexpr auto contains(
+        const Aabb<T, N> &box,
+        const Vec<T, N> &point
+    ) noexcept -> bool {
+        for (std::size_t i = 0; i < N; ++i) {
+            if (point[i] < box.lower[i] || point[i] > box.upper[i]) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    template<Number T, std::size_t N>
+    [[nodiscard]] constexpr auto contains(
+        const Aabb<T, N> &outer,
+        const Aabb<T, N> &inner
+    ) noexcept -> bool {
+        return contains(outer, inner.lower) && contains(outer, inner.upper);
+    }
+
+    template<Number T>
+    [[nodiscard]] constexpr auto contains(
+        const Rectangle<T> &rect,
+        const Vec<T, 2> &point
+    ) noexcept -> bool {
+        return contains(bounds(rect), point);
+    }
+
+    template<Number T>
+    [[nodiscard]] constexpr auto contains(
+        const Rectangle<T> &outer,
+        const Rectangle<T> &inner
+    ) noexcept -> bool {
+        return contains(bounds(outer), bounds(inner));
+    }
+
+    template<Floating T>
+    [[nodiscard]] constexpr auto contains(const Rectangle<T> &rect, const Circle<T> &c) noexcept
+        -> bool {
+        assert(c.radius >= T{});
+        const auto center = c.center.template cast<detail::Wide<T>>();
+        return center.x() - c.radius >= rect.left() && center.x() + c.radius <= rect.right()
+               && center.y() - c.radius >= rect.top() && center.y() + c.radius <= rect.bottom();
+    }
+
+    template<Floating T>
+    [[nodiscard]] constexpr auto contains(const Circle<T> &c, const Vec<T, 2> &point) noexcept
+        -> bool {
+        return detail::within_radius(c.center, point, c.radius);
+    }
+
+    template<Floating T>
+    [[nodiscard]] constexpr auto contains(const Sphere<T> &s, const Vec<T, 3> &point) noexcept
+        -> bool {
+        return detail::within_radius(s.center, point, s.radius);
+    }
+
+    template<Floating T>
+    [[nodiscard]] constexpr auto contains(const Triangle<T, 2> &tri, const Vec<T, 2> &point)
+        noexcept -> bool {
+        // The bounds also limit collinear triangles to the segment between their extremes.
+        if (!contains(bounds(tri), point)) {
+            return false;
+        }
+        const int ab = detail::orientation(tri.a, tri.b, point);
+        const int bc = detail::orientation(tri.b, tri.c, point);
+        const int ca = detail::orientation(tri.c, tri.a, point);
+        return (ab >= 0 && bc >= 0 && ca >= 0) || (ab <= 0 && bc <= 0 && ca <= 0);
+    }
+
+    template<Number T, std::size_t N>
+    [[nodiscard]] constexpr auto intersects(const Aabb<T, N> &a, const Aabb<T, N> &b) noexcept
+        -> bool {
+        for (std::size_t i = 0; i < N; ++i) {
+            if (a.upper[i] < b.lower[i] || b.upper[i] < a.lower[i]) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    template<Number T>
+    [[nodiscard]] constexpr auto intersects(const Rectangle<T> &a, const Rectangle<T> &b) noexcept
+        -> bool {
+        return intersects(bounds(a), bounds(b));
+    }
+
+    template<Floating T>
+    [[nodiscard]] constexpr auto intersects(
+        const Circle<T> &a,
+        const Circle<T> &b
+    ) noexcept -> bool {
+        assert(a.radius >= T{} && b.radius >= T{});
+        return detail::within_radius(a.center, b.center, detail::Wide<T>{a.radius} + b.radius);
+    }
+
+    template<Floating T>
+    [[nodiscard]] constexpr auto intersects(
+        const Sphere<T> &a,
+        const Sphere<T> &b
+    ) noexcept -> bool {
+        assert(a.radius >= T{} && b.radius >= T{});
+        return detail::within_radius(a.center, b.center, detail::Wide<T>{a.radius} + b.radius);
+    }
+
+    template<Floating T>
+    [[nodiscard]] constexpr auto intersects(const Circle<T> &c, const Rectangle<T> &rect) noexcept
+        -> bool {
+        return contains(c, closest_point(rect, c.center));
+    }
+
+    template<Floating T>
+    [[nodiscard]] constexpr auto intersects(const Rectangle<T> &rect, const Circle<T> &c) noexcept
+        -> bool {
+        return intersects(c, rect);
+    }
+
+    template<Floating T>
+    [[nodiscard]] constexpr auto intersects(const Segment<T, 2> &a, const Segment<T, 2> &b) noexcept
+        -> bool {
+        // Overlapping bounds cover end points, collinear overlap and zero-length segments.
+        if (!intersects(bounds(a), bounds(b))) {
+            return false;
+        }
+        return detail::orientation(a.start, a.end, b.start)
+                   * detail::orientation(a.start, a.end, b.end) <= 0
+               && detail::orientation(b.start, b.end, a.start)
+                   * detail::orientation(b.start, b.end, a.end) <= 0;
+    }
+}
+
+// ============================================================================
+// structured bindings
+// ============================================================================
+
+template<tgm::Number T, std::size_t N>
     requires (N > 0)
-struct std::tuple_size<tla::Vec<T, N> > : std::integral_constant<std::size_t, N> {
+struct std::tuple_size<tgm::Vec<T, N> > : std::integral_constant<std::size_t, N> {
 };
 
-template<std::size_t I, tla::Number T, std::size_t N>
+template<std::size_t I, tgm::Number T, std::size_t N>
     requires (N > 0)
-struct std::tuple_element<I, tla::Vec<T, N> > {
+struct std::tuple_element<I, tgm::Vec<T, N> > {
     using type = T;
 };
 
@@ -944,10 +1720,10 @@ struct std::tuple_element<I, tla::Vec<T, N> > {
 // formatting
 // ============================================================================
 
-template<tla::Number T, std::size_t N>
+template<tgm::Number T, std::size_t N>
     requires (N > 0)
-struct std::formatter<tla::Vec<T, N>, char> : std::formatter<std::string, char> {
-    auto format(const tla::Vec<T, N> &v, auto &ctx) const {
+struct std::formatter<tgm::Vec<T, N>, char> : std::formatter<std::string, char> {
+    auto format(const tgm::Vec<T, N> &v, auto &ctx) const {
         std::string s = "(";
         for (std::size_t i = 0; i < N; ++i) {
             if (i != 0) s += ", ";
@@ -960,10 +1736,10 @@ struct std::formatter<tla::Vec<T, N>, char> : std::formatter<std::string, char> 
 
 // by rows and width-aligned: a matrix is read the way it is written in a formula,
 // and column-major is a storage detail there is no reason to see while debugging
-template<tla::Number T, std::size_t R, std::size_t C>
+template<tgm::Number T, std::size_t R, std::size_t C>
     requires (R > 0 && C > 0)
-struct std::formatter<tla::Mat<T, R, C>, char> : std::formatter<std::string, char> {
-    auto format(const tla::Mat<T, R, C> &m, auto &ctx) const {
+struct std::formatter<tgm::Mat<T, R, C>, char> : std::formatter<std::string, char> {
+    auto format(const tgm::Mat<T, R, C> &m, auto &ctx) const {
         std::array<std::string, R * C> cell;
         std::size_t w = 0;
         for (std::size_t r = 0; r < R; ++r) {
@@ -992,7 +1768,7 @@ struct std::formatter<tla::Mat<T, R, C>, char> : std::formatter<std::string, cha
     }
 };
 
-namespace tla {
+namespace tgm {
     template<Number T, std::size_t N>
         requires (N > 0)
     auto operator<<(std::ostream &os, const Vec<T, N> &v) -> std::ostream & {

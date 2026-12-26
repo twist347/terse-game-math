@@ -1,0 +1,77 @@
+#include <cmath>
+
+#include <doctest.h>
+
+#include <tgm/tgm.h>
+
+namespace {
+    using namespace tgm;
+
+    TEST_CASE("Tangency counts and a one-float gap separates circles far from the origin") {
+        constexpr Circlef a{{65536.f, -4096.f}, 3.f};
+        constexpr Circlef b{{65541.f, -4096.f}, 2.f};
+        static_assert(intersects(a, b) && intersects(b, a));
+        static_assert(contains(a, Vec2f{65539.f, -4096.f}));
+        auto neighbor = b;
+        neighbor.center.x() = std::nextafter(b.center.x(), 0.f);
+        CHECK(intersects(a, neighbor));
+        neighbor.center.x() = std::nextafter(b.center.x(), 70000.f);
+        CHECK_FALSE(intersects(a, neighbor));
+        CHECK(intersects(a, Circlef{a.center, 0}));
+        CHECK_FALSE(contains(Circlef{}, Vec2f{1.e-25f, 0}));
+        CHECK_FALSE(intersects(Circlef{{}, 1.e20f}, Circlef{{3.e20f, 0}, 1.e20f}));
+    }
+
+    TEST_CASE("Rectangles include their edges, corners and zero-area subrectangles") {
+        constexpr Rectanglef rect{{1, 2}, {10, 6}};
+        static_assert(contains(rect, Vec2f{11, 8}));
+        static_assert(contains(rect, Rectanglef{{11, 8}, {}}));
+        CHECK_FALSE(contains(rect, Vec2f{12, 8}));
+        CHECK(intersects(rect, Rectanglef{{11, 8}, {2, 2}}));
+        CHECK_FALSE(intersects(rect, Rectanglef{{12, 8}, {2, 2}}));
+        CHECK(contains(rect, Circlef{{4, 5}, 3}));
+        CHECK_FALSE(contains(rect, Circlef{{4, 5}, 3.25f}));
+        CHECK(intersects(rect, Circlef{{4, 5}, 0}));
+        CHECK(intersects(Circlef{{14, 12}, 5}, rect));
+        CHECK(intersects(rect, Circlef{{14, 12}, 5}));
+        CHECK_FALSE(intersects(rect, Circlef{{14, 12}, 4.99f}));
+    }
+
+    TEST_CASE("Triangle containment includes edges and handles collapsed vertices") {
+        constexpr Triangle2d tri{{0, 0}, {0, 4}, {4, 0}};
+        static_assert(contains(tri, Vec2d{1, 1}));
+        static_assert(contains(Triangle2d{tri.c, tri.b, tri.a}, Vec2d{1, 1}));
+        CHECK(contains(tri, tri.a));
+        CHECK(contains(tri, Vec2d{2, 2}));
+        CHECK_FALSE(contains(tri, Vec2d{3, 3}));
+        constexpr Triangle2f flat{{1, 1}, {2, 2}, {3, 3}};
+        CHECK(contains(flat, Vec2f{2.5f, 2.5f}));
+        CHECK_FALSE(contains(flat, Vec2f{4, 4}));
+        CHECK_FALSE(contains(flat, Vec2f{1, 3}));
+        CHECK(contains(Triangle2f{}, Vec2f{}));
+        CHECK_FALSE(contains(Triangle2f{}, Vec2f{1, 0}));
+    }
+
+    TEST_CASE("Segment intersections include crossing, endpoints and collinear overlap") {
+        constexpr Segment2f edge{{0, 0}, {4, 4}};
+        static_assert(intersects(edge, Segment2f{{0, 4}, {4, 0}}));
+        CHECK(intersects(edge, Segment2f{{4, 4}, {5, 0}}));
+        CHECK(intersects(edge, Segment2f{{5, 5}, {2, 2}}));
+        CHECK_FALSE(intersects(edge, Segment2f{{5, 5}, {6, 6}}));
+        CHECK_FALSE(intersects(edge, Segment2f{{0, 1}, {4, 5}}));
+        CHECK(intersects(edge, Segment2f{{2, 2}, {2, 2}}));
+        CHECK_FALSE(intersects(edge, Segment2f{{2, 3}, {2, 3}}));
+        CHECK(intersects(Segment2f{}, Segment2f{}));
+    }
+
+    TEST_CASE("Spatial queries account for the third coordinate") {
+        constexpr Spheref sphere{{}, 2.f};
+        static_assert(contains(sphere, Vec3f{0, 0, 2}));
+        CHECK(intersects(sphere, Spheref{{0, 0, 3}, 1.f}));
+        CHECK_FALSE(intersects(sphere, Spheref{{0, 0, 4}, 1.f}));
+        const auto box = bounds(sphere);
+        CHECK(intersects(box, Aabb3f{{1, 1, 2}, {3, 3, 4}}));
+        CHECK_FALSE(intersects(box, Aabb3f{{1, 1, 3}, {3, 3, 4}}));
+        CHECK(closest_point(box, Vec3f{1, -3, 5}) == Vec3f{1, -2, 2});
+    }
+}
