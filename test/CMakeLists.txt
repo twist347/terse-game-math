@@ -1,5 +1,6 @@
 add_executable(tgm_test
     main.cpp
+    test_circle_contact.cpp
     test_geometry.cpp
     test_intersection.cpp
     test_mat.cpp

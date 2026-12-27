@@ -81,8 +81,49 @@ as intersections. A zero-length segment represents its endpoint. A collapsed 2D 
 contains the segment between its extreme vertices. Winding affects the sign of the 2D
 area and the direction of the 3D normal.
 
-Predicates apply no gameplay tolerance. Several float queries widen their intermediate
-calculations to double. These are floating-point tests with finite precision.
+Predicates use zero tolerance by default. Several float queries widen their intermediate
+calculations to double.
+
+### Circle contacts
+
+`contact_distance(a, b)` returns the sum of the radii. Use `contact(a, b, tolerance)`
+to measure the pair once and reuse the result. The optional tolerance is a non-negative
+distance in the same units as the radii.
+
+```cpp
+#include <limits>
+
+#include <tgm/tgm.h>
+
+auto main() -> int {
+    constexpr tgm::Circlef a{{0, 0}, 2.f};
+    constexpr tgm::Circlef b{{5.00001f, 0}, 3.f};
+    constexpr tgm::Tolerancef policy{0.0001f, std::numeric_limits<float>::epsilon()};
+    const auto pair = tgm::contact(a, b, policy.at(b.center.x()));
+    return pair.gap > 0.f && pair.touching() ? 0 : 1;
+}
+```
+
+`Tolerance<T>{absolute, relative}.at(scale)` returns the larger of `absolute` and
+`relative * abs(scale)`. The caller chooses the scale. For example, a simulation can use
+the largest absolute coordinate of either center. The aliases are `Tolerancef` and `Toleranced`.
+
+`CircleContact<T>` (aliases `CircleContactf` and `CircleContactd`) stores the center
+displacement `delta` from A to B, its length `distance`, the signed surface gap
+`distance - contact_distance(a, b)` and the supplied `tolerance`. A negative gap means
+overlap. Changing the tolerance leaves the measurements unchanged.
+
+- `touching()` accepts overlap and gaps up to and including the tolerance.
+- `at_gap(desired)` accepts either edge of the tolerance band around the desired gap.
+- `below_gap(minimum)` reports a gap strictly below that band.
+- `normal_or(fallback)` returns the unit direction from A to B, or the supplied vector
+  when the centers coincide.
+
+For a boolean query, `intersects(a, b, tolerance)` compares squared distance against
+`(ra + rb + tolerance)²`. It adds the linear tolerance before squaring.
+It widens float inputs to double before summing. The contact calculation keeps the
+measurements in `T`, so rounding can give a different answer near tangency. When several
+decisions must agree, use the same contact result for all of them.
 
 ## Motion and transforms
 

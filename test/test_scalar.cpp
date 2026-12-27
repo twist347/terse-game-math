@@ -7,6 +7,11 @@
 namespace {
     using namespace tgm;
 
+    static_assert(Tolerancef{}.at(4096.f) == 0.f);
+    static_assert(Tolerancef{0.25f, 0.125f}.at(0.f) == 0.25f);
+    static_assert(Tolerancef{0.25f, 0.125f}.at(1.f) == 0.25f);
+    static_assert(Toleranced{0.25, 0.125}.at(-4.) == 0.5);
+
     static_assert(saturate(-1.f) == 0.f && saturate(2.f) == 1.f);
     static_assert(saturate(0.25) == 0.25);
     static_assert(inverse_lerp(10., 2., 8.) == 0.25);

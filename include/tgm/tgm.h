@@ -86,6 +86,21 @@ namespace tgm {
     template<Floating T>
     inline constexpr T tau = T{2} * pi<T>;
 
+    // The absolute term has the units of the measurement. The relative term is a ratio.
+    template<Floating T>
+    struct Tolerance {
+        T absolute{};
+        T relative{};
+
+        [[nodiscard]] constexpr auto at(T scale) const noexcept -> T {
+            assert(absolute >= T{} && relative >= T{});
+            return std::max(absolute, relative * std::abs(scale));
+        }
+    };
+
+    using Tolerancef = Tolerance<float>;
+    using Toleranced = Tolerance<double>;
+
     template<Floating T>
     [[nodiscard]] constexpr auto saturate(T x) noexcept -> T {
         return std::clamp(x, T{0}, T{1});
@@ -1403,6 +1418,63 @@ namespace tgm {
 }
 
 // ============================================================================
+// circle contacts
+// ============================================================================
+
+namespace tgm {
+    // Delta points from the first center to the second. Negative gap means overlap.
+    // Tolerance affects comparisons only, leaving the measured gap unchanged.
+    template<Floating T>
+    struct CircleContact {
+        Vec<T, 2> delta{};
+        T distance{};
+        T gap{};
+        T tolerance{};
+
+        [[nodiscard]] constexpr auto touching() const noexcept -> bool {
+            return gap <= tolerance;
+        }
+
+        [[nodiscard]] constexpr auto at_gap(T desired) const noexcept -> bool {
+            return std::abs(gap - desired) <= tolerance;
+        }
+
+        [[nodiscard]] constexpr auto below_gap(T minimum) const noexcept -> bool {
+            return gap < minimum && !at_gap(minimum);
+        }
+
+        [[nodiscard]] constexpr auto normal_or(Vec<T, 2> fallback) const noexcept -> Vec<T, 2> {
+            return distance > T{} ? delta / distance : fallback;
+        }
+    };
+
+    using CircleContactf = CircleContact<float>;
+    using CircleContactd = CircleContact<double>;
+
+    // Center distance at external tangency.
+    template<Floating T>
+    [[nodiscard]] constexpr auto contact_distance(
+        const Circle<T> &a,
+        const Circle<T> &b
+    ) noexcept -> T {
+        assert(a.radius >= T{} && b.radius >= T{});
+        return a.radius + b.radius;
+    }
+
+    template<Floating T>
+    [[nodiscard]] auto contact(
+        const Circle<T> &a,
+        const Circle<T> &b,
+        T tolerance = T{}
+    ) noexcept -> CircleContact<T> {
+        assert(tolerance >= T{});
+        const auto delta = b.center - a.center;
+        const T distance = length(delta);
+        return {delta, distance, distance - contact_distance(a, b), tolerance};
+    }
+}
+
+// ============================================================================
 // spatial shapes
 // ============================================================================
 
@@ -1660,10 +1732,13 @@ namespace tgm {
     template<Floating T>
     [[nodiscard]] constexpr auto intersects(
         const Circle<T> &a,
-        const Circle<T> &b
+        const Circle<T> &b,
+        T tolerance = T{}
     ) noexcept -> bool {
-        assert(a.radius >= T{} && b.radius >= T{});
-        return detail::within_radius(a.center, b.center, detail::Wide<T>{a.radius} + b.radius);
+        assert(a.radius >= T{} && b.radius >= T{} && tolerance >= T{});
+        // Widen before summing the radii so a small linear tolerance survives rounding.
+        const auto limit = detail::Wide<T>{a.radius} + b.radius + tolerance;
+        return detail::within_radius(a.center, b.center, limit);
     }
 
     template<Floating T>
