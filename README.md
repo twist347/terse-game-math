@@ -65,6 +65,25 @@ Use the suffix `f` for float or `d` for double. Rectangles and boxes also suppor
 the lower corner. A regular polygon uses its circumradius and the angle of vertex zero
 from +X. Indices start at zero.
 
+Use `shape.cast<U>()` to convert a shape's coordinates and measurements with
+`static_cast`. Boxes and rectangles accept integral and floating-point types. Other
+shapes require a floating-point type. A regular polygon keeps its side count.
+
+### Box operations
+
+`expanded(box, padding)` moves every face outwards by the same non-negative amount.
+`inset(box, padding)` moves the faces inwards. Opposite faces may meet but must
+not cross. For a 2D box, `to_rectangle(box)` uses the lower corner and size.
+
+```cpp
+constexpr tgm::Aabb2f box{{10, 20}, {100, 60}};
+constexpr auto inner = tgm::inset(box, 5.f);
+constexpr auto rect = tgm::to_rectangle(inner);
+static_assert(rect.size == tgm::Vec2f{80, 30});
+static_assert(tgm::bounds(rect).lower == inner.lower);
+static_assert(tgm::expanded(inner, 5.f).cast<double>().upper == tgm::Vec2d{100, 60});
+```
+
 ### Queries
 
 - `bounds(shape)` returns an axis-aligned box for a circle, sphere, rectangle, segment
@@ -72,7 +91,7 @@ from +X. Indices start at zero.
 - `contains(shape, point)` works on circles, spheres, rectangles, boxes and 2D triangles.
   Rectangles can contain circles or other rectangles. Boxes can contain other boxes.
 - `intersects(a, b)` accepts pairs of circles, spheres, rectangles, boxes or 2D segments,
-  plus circle–rectangle and segment–box pairs in either order.
+  plus circle–rectangle, segment–box, ray–box and 2D segment–circle pairs in either order.
 - `closest_point(shape, point)` works on lines, rays, segments, planes, rectangles and
   boxes. Points inside a rectangle or box stay in place.
 
@@ -84,12 +103,16 @@ area and the direction of the 3D normal.
 Predicates use zero tolerance by default. Several float queries widen their intermediate
 calculations to double.
 
-### Segment clipping
+### Clipping
 
-`clip(segment, box)` returns `std::optional<IntersectionInterval<T>>` for a floating-point
-`Segment<T, N>` and `Aabb<T, N>`. The closed interval `[enter, exit]` gives the part of the
-original segment inside the box. Both parameters are fractions in [0, 1]. A miss returns
-`std::nullopt`.
+`clip(path, shape)` returns `std::optional<IntersectionInterval<T>>` for floating-point
+inputs. The closed interval `[enter, exit]` gives the part of the path inside the shape.
+A miss returns `std::nullopt`.
+
+- `clip(segment, box)` and `clip(segment, circle)` return fractions in [0, 1].
+  Circle clipping is a 2D operation and uses `std::sqrt` at runtime in C++23.
+- `clip(ray, box)` returns non-negative parameters for the original direction.
+  They are distances only when the direction has unit length.
 
 ```cpp
 constexpr tgm::Segment2f path{{0, 2}, {8, 2}};
@@ -97,9 +120,17 @@ constexpr tgm::Aabb2f box{{2, 1}, {6, 3}};
 constexpr auto hit = tgm::clip(path, box);
 static_assert(hit && hit->enter == 0.25f && hit->exit == 0.75f);
 static_assert(path.at(hit->enter) == tgm::Vec2f{2, 2});
+
+constexpr tgm::Ray2f ray{{0, 2}, {2, 0}};
+constexpr auto along_ray = tgm::clip(ray, box);
+static_assert(along_ray && along_ray->enter == 1.f && along_ray->exit == 3.f);
+static_assert(ray.at(along_ray->enter) == path.at(hit->enter));
+
+const auto chord = tgm::clip(path, tgm::Circlef{{4, 2}, 2.f});
+// chord->enter == 0.25f and chord->exit == 0.75f
 ```
 
-A segment starting inside has `enter == 0`. One ending inside has `exit == 1`.
+A path starting inside has `enter == 0`. A segment ending inside has `exit == 1`.
 Touching at just one point gives equal parameters. A zero-length segment inside or
 on the boundary returns [0, 1], since every parameter gives the same point.
 Float inputs use double for the interval comparisons. Use double inputs to keep

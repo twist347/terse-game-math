@@ -1201,6 +1201,11 @@ namespace tgm {
         Vec<T, N> start{};
         Vec<T, N> end{};
 
+        template<Floating U>
+        [[nodiscard]] constexpr auto cast() const noexcept -> Segment<U, N> {
+            return {start.template cast<U>(), end.template cast<U>()};
+        }
+
         [[nodiscard]] constexpr auto displacement() const noexcept -> Vec<T, N> {
             return end - start;
         }
@@ -1228,6 +1233,11 @@ namespace tgm {
         Vec<T, N> origin{};
         Vec<T, N> direction{};
 
+        template<Floating U>
+        [[nodiscard]] constexpr auto cast() const noexcept -> Line<U, N> {
+            return {origin.template cast<U>(), direction.template cast<U>()};
+        }
+
         [[nodiscard]] constexpr auto at(T t) const noexcept -> Vec<T, N> {
             return origin + direction * t;
         }
@@ -1237,6 +1247,11 @@ namespace tgm {
     struct Ray {
         Vec<T, N> origin{};
         Vec<T, N> direction{};
+
+        template<Floating U>
+        [[nodiscard]] constexpr auto cast() const noexcept -> Ray<U, N> {
+            return {origin.template cast<U>(), direction.template cast<U>()};
+        }
 
         [[nodiscard]] constexpr auto at(T t) const noexcept -> Vec<T, N> {
             assert(t >= T{});
@@ -1250,6 +1265,11 @@ namespace tgm {
         Vec<T, N> a{};
         Vec<T, N> b{};
         Vec<T, N> c{};
+
+        template<Floating U>
+        [[nodiscard]] constexpr auto cast() const noexcept -> Triangle<U, N> {
+            return {a.template cast<U>(), b.template cast<U>(), c.template cast<U>()};
+        }
 
         [[nodiscard]] constexpr auto centroid() const noexcept -> Vec<T, N> {
             return (a + b + c) / T{3};
@@ -1286,6 +1306,11 @@ namespace tgm {
     struct Aabb {
         Vec<T, N> lower{};
         Vec<T, N> upper{};
+
+        template<Number U>
+        [[nodiscard]] constexpr auto cast() const noexcept -> Aabb<U, N> {
+            return {lower.template cast<U>(), upper.template cast<U>()};
+        }
 
         [[nodiscard]] constexpr auto size() const noexcept -> Vec<T, N> {
             return upper - lower;
@@ -1334,6 +1359,11 @@ namespace tgm {
         Vec<T, 2> center{};
         T radius{};
 
+        template<Floating U>
+        [[nodiscard]] constexpr auto cast() const noexcept -> Circle<U> {
+            return {center.template cast<U>(), static_cast<U>(radius)};
+        }
+
         [[nodiscard]] constexpr auto diameter() const noexcept -> T {
             return T{2} * radius;
         }
@@ -1352,6 +1382,11 @@ namespace tgm {
     struct Rectangle {
         Vec<T, 2> top_left{};
         Vec<T, 2> size{};
+
+        template<Number U>
+        [[nodiscard]] constexpr auto cast() const noexcept -> Rectangle<U> {
+            return {top_left.template cast<U>(), size.template cast<U>()};
+        }
 
         [[nodiscard]] constexpr auto left() const noexcept -> T {
             return top_left.x();
@@ -1389,6 +1424,16 @@ namespace tgm {
         T radius{};
         std::size_t sides{3};
         T rotation{};
+
+        template<Floating U>
+        [[nodiscard]] constexpr auto cast() const noexcept -> RegularPolygon<U> {
+            return {
+                center.template cast<U>(),
+                static_cast<U>(radius),
+                sides,
+                static_cast<U>(rotation)
+            };
+        }
 
         [[nodiscard]] auto vertex(std::size_t index) const noexcept -> Vec<T, 2> {
             assert(sides >= 3 && index < sides && radius >= T{});
@@ -1485,6 +1530,11 @@ namespace tgm {
         Vec<T, 3> center{};
         T radius{};
 
+        template<Floating U>
+        [[nodiscard]] constexpr auto cast() const noexcept -> Sphere<U> {
+            return {center.template cast<U>(), static_cast<U>(radius)};
+        }
+
         [[nodiscard]] constexpr auto diameter() const noexcept -> T {
             return T{2} * radius;
         }
@@ -1503,6 +1553,11 @@ namespace tgm {
     struct Plane {
         Vec<T, 3> point{};
         Vec<T, 3> normal{T{}, T{}, T{1}};
+
+        template<Floating U>
+        [[nodiscard]] constexpr auto cast() const noexcept -> Plane<U> {
+            return {point.template cast<U>(), normal.template cast<U>()};
+        }
     };
 
     using Spheref = Sphere<float>;
@@ -1516,6 +1571,34 @@ namespace tgm {
 // ============================================================================
 
 namespace tgm {
+    template<Number T, std::size_t N>
+    [[nodiscard]] constexpr auto expanded(const Aabb<T, N> &box, T padding) noexcept -> Aabb<T, N> {
+        assert(padding >= T{});
+        const Vec<T, N> offset{padding};
+        return {box.lower - offset, box.upper + offset};
+    }
+
+    // Opposite faces may meet but must not cross.
+    template<Number T, std::size_t N>
+    [[nodiscard]] constexpr auto inset(const Aabb<T, N> &box, T padding) noexcept -> Aabb<T, N> {
+        assert(padding >= T{});
+        const Vec<T, N> offset{padding};
+        for (std::size_t i = 0; i < N; ++i) {
+            if constexpr (Integral<T>) {
+                assert(padding <= std::midpoint(box.lower[i], box.upper[i]) - box.lower[i]);
+            } else {
+                assert(box.lower[i] + padding <= box.upper[i] - padding);
+            }
+        }
+        return {box.lower + offset, box.upper - offset};
+    }
+
+    template<Number T>
+    [[nodiscard]] constexpr auto to_rectangle(const Aabb<T, 2> &box) noexcept -> Rectangle<T> {
+        assert(box.lower.x() <= box.upper.x() && box.lower.y() <= box.upper.y());
+        return {box.lower, box.size()};
+    }
+
     template<Number T>
     [[nodiscard]] constexpr auto bounds(const Rectangle<T> &rect) noexcept -> Aabb<T, 2> {
         assert(rect.size.x() >= T{} && rect.size.y() >= T{});
@@ -1713,7 +1796,7 @@ namespace tgm {
         return (ab >= 0 && bc >= 0 && ca >= 0) || (ab <= 0 && bc <= 0 && ca <= 0);
     }
 
-    // Closed interval of segment parameters inside a box.
+    // Closed interval of path parameters inside a shape.
     template<Floating T>
     struct IntersectionInterval {
         T enter{};
@@ -1773,6 +1856,141 @@ namespace tgm {
         const Segment<T, N> &segment
     ) noexcept -> bool {
         return intersects(segment, box);
+    }
+
+    // The ray parameter starts at zero and scales with the supplied direction.
+    template<Floating T, std::size_t N>
+    [[nodiscard]] constexpr auto clip(
+        const Ray<T, N> &ray,
+        const Aabb<T, N> &box
+    ) noexcept -> std::optional<IntersectionInterval<T>> {
+        assert((ray.direction != Vec<T, N>{}));
+        using W = detail::Wide<T>;
+        W enter = 0;
+        W exit = std::numeric_limits<W>::infinity();
+        for (std::size_t i = 0; i < N; ++i) {
+            const W origin = ray.origin[i];
+            const W direction = ray.direction[i];
+            const W low = box.lower[i];
+            const W high = box.upper[i];
+            assert(low <= high);
+
+            if (direction == 0) {
+                if (origin < low || origin > high) {
+                    return std::nullopt;
+                }
+                continue;
+            }
+
+            const W a = (low - origin) / direction;
+            const W b = (high - origin) / direction;
+            enter = std::max(enter, std::min(a, b));
+            exit = std::min(exit, std::max(a, b));
+            if (enter > exit) {
+                return std::nullopt;
+            }
+        }
+        return IntersectionInterval<T>{static_cast<T>(enter), static_cast<T>(exit)};
+    }
+
+    template<Floating T, std::size_t N>
+    [[nodiscard]] constexpr auto intersects(
+        const Ray<T, N> &ray,
+        const Aabb<T, N> &box
+    ) noexcept -> bool {
+        return clip(ray, box).has_value();
+    }
+
+    template<Floating T, std::size_t N>
+    [[nodiscard]] constexpr auto intersects(
+        const Aabb<T, N> &box,
+        const Ray<T, N> &ray
+    ) noexcept -> bool {
+        return intersects(ray, box);
+    }
+
+    template<Floating T>
+    [[nodiscard]] auto clip(
+        const Segment<T, 2> &segment,
+        const Circle<T> &circle
+    ) noexcept -> std::optional<IntersectionInterval<T>> {
+        assert(circle.radius >= T{});
+        using W = detail::Wide<T>;
+        const auto path = segment.template cast<W>();
+        const auto center = circle.center.template cast<W>();
+        auto delta = path.displacement();
+        auto offset = center - path.start;
+        auto end_offset = center - path.end;
+        W radius = circle.radius;
+
+        // The discriminant contains fourth powers. Double already covers the float range.
+        if constexpr (!std::same_as<T, float>) {
+            const W extent = std::max({
+                std::abs(delta.x()), std::abs(delta.y()),
+                std::abs(offset.x()), std::abs(offset.y()), radius
+            });
+            if (extent > 0) {
+                const W scale = std::scalbn(W{1}, std::ilogb(extent));
+                delta /= scale;
+                offset /= scale;
+                end_offset /= scale;
+                radius /= scale;
+            }
+        }
+
+        const W radius_sq = radius * radius;
+        const W c = length_sq(offset) - radius_sq;
+        const W end_c = length_sq(end_offset) - radius_sq;
+        if (c <= 0 && end_c <= 0) {
+            return IntersectionInterval<T>{};
+        }
+
+        // A closest endpoint on the boundary gives an exact single-point contact.
+        const W b = dot(offset, delta);
+        const W end_b = dot(end_offset, delta);
+        if ((c > 0 && b <= 0) || (end_c > 0 && end_b >= 0)) {
+            return std::nullopt;
+        }
+        if (c == 0 && b <= 0) {
+            return IntersectionInterval<T>{0, 0};
+        }
+        if (end_c == 0 && end_b >= 0) {
+            return IntersectionInterval<T>{1, 1};
+        }
+
+        // The perpendicular distance test avoids subtracting two large along-path terms.
+        const W a = length_sq(delta);
+        const W area = cross(offset, delta);
+        const W discriminant = a * radius_sq - area * area;
+        if (discriminant < 0) {
+            return std::nullopt;
+        }
+
+        if (discriminant == 0) {
+            const T t = static_cast<T>(saturate(b / a));
+            return IntersectionInterval<T>{t, t};
+        }
+
+        // Solve a*t*t - 2*b*t + c = 0 using the root that avoids cancellation.
+        const W root = std::sqrt(discriminant);
+        const W enter = c <= 0 ? W{0} : c / (b + root);
+        const W exit = end_c <= 0 ? W{1} : (b < 0 ? c / (b - root) : (b + root) / a);
+        return IntersectionInterval<T>{
+            static_cast<T>(saturate(enter)),
+            static_cast<T>(saturate(exit))
+        };
+    }
+
+    template<Floating T>
+    [[nodiscard]] auto intersects(const Segment<T, 2> &segment, const Circle<T> &circle) noexcept
+        -> bool {
+        return clip(segment, circle).has_value();
+    }
+
+    template<Floating T>
+    [[nodiscard]] auto intersects(const Circle<T> &circle, const Segment<T, 2> &segment) noexcept
+        -> bool {
+        return intersects(segment, circle);
     }
 
     template<Number T, std::size_t N>

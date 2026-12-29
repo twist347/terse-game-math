@@ -108,4 +108,72 @@ namespace {
         CHECK(approx_eq(square.area(), 8.));
         CHECK(approx_eq(square.perimeter(), 8. * std::sqrt(2.)));
     }
+
+    template<typename S, typename U>
+    concept CanCast = requires(S shape) { shape.template cast<U>(); };
+
+    static_assert(CanCast<Segment2f, double> && !CanCast<Segment2f, int>);
+    static_assert(CanCast<Aabb3i, float> && !CanCast<Aabb3i, bool>);
+    static_assert(CanCast<Rectanglef, int> && !CanCast<Circlef, int>);
+
+    TEST_CASE("Shape casts preserve dimensions and convert every coordinate") {
+        constexpr Segment2d segment = span.cast<double>();
+        static_assert(segment.start == Vec2d{-2, 1} && segment.end == Vec2d{4, 9});
+        constexpr Line3f line = Line3d{{1, 2, 3}, {4, 5, 6}}.cast<float>();
+        static_assert(line.origin == Vec3f{1, 2, 3} && line.direction == Vec3f{4, 5, 6});
+        constexpr Ray2d ray = Ray2f{{2, -1}, {0, 4}}.cast<double>();
+        CHECK(ray.at(2.) == Vec2d{2, 7});
+        constexpr Triangle3d tri = Triangle3f{{1, 2, 3}, {3, 4, 5}, {5, 6, 7}}.cast<double>();
+        CHECK(tri.a == Vec3d{1, 2, 3});
+        CHECK(tri.b == Vec3d{3, 4, 5});
+        CHECK(tri.c == Vec3d{5, 6, 7});
+        constexpr Planef plane = Planed{{1, 2, 3}, {0, 0, -2}}.cast<float>();
+        CHECK(plane.point == Vec3f{1, 2, 3});
+        CHECK(plane.normal == Vec3f{0, 0, -2});
+    }
+
+    TEST_CASE("Shape casts preserve radii, polygon rotation and side count") {
+        constexpr Circled circle = Circlef{{-2, 1}, 2.5f}.cast<double>();
+        static_assert(circle.center == Vec2d{-2, 1} && circle.radius == 2.5);
+        constexpr Spheref sphere = Sphered{{1, -2, 4}, 3.75}.cast<float>();
+        CHECK(sphere.center == Vec3f{1, -2, 4});
+        CHECK(sphere.radius == 3.75f);
+        constexpr auto polygon = RegularPolygonf{{2, 5}, 1.5f, 7, -0.5f}.cast<double>();
+        CHECK(polygon.center == Vec2d{2, 5});
+        CHECK(polygon.radius == 1.5);
+        CHECK(polygon.sides == 7);
+        CHECK(polygon.rotation == -0.5);
+    }
+
+    TEST_CASE("Expansion and inset move every face by the supplied padding") {
+        constexpr Aabb2f box{{10, 20}, {100, 60}};
+        constexpr auto outer = expanded(box, 5.f);
+        constexpr auto inner = inset(box, 5.f);
+        static_assert(outer.lower == Vec2f{5, 15} && outer.upper == Vec2f{105, 65});
+        static_assert(inner.lower == Vec2f{15, 25} && inner.upper == Vec2f{95, 55});
+        CHECK(expanded(inner, 5.f).lower == box.lower);
+        CHECK(inset(outer, 5.f).upper == box.upper);
+        CHECK(inset(box, 20.f).size() == Vec2f{50, 0});
+        CHECK(expanded(box, 0.f).size() == box.size());
+
+        constexpr Aabb3i volume{{-4, 2, 0}, {2, 6, 10}};
+        constexpr auto flat = inset(volume, 2);
+        CHECK(flat.lower == Vec3i{-2, 4, 2});
+        CHECK(flat.upper == Vec3i{0, 4, 8});
+        CHECK(expanded(volume, 1).size() == Vec3i{8, 6, 12});
+        CHECK(volume.cast<double>().center() == Vec3d{-1, 4, 5});
+    }
+
+    TEST_CASE("Box and rectangle conversion preserves corners and collapsed axes") {
+        constexpr Aabb2i box{{-8, -5}, {-1, 0}};
+        constexpr Rectanglei rect = to_rectangle(box);
+        static_assert(rect.top_left == box.lower && rect.size == Vec2i{7, 5});
+        static_assert(bounds(rect).upper == box.upper);
+        constexpr auto point = to_rectangle(Aabb2f{{4.5f, -2.f}, {4.5f, -2.f}});
+        CHECK(point.size == Vec2f{});
+        CHECK(point.top_left == Vec2f{4.5f, -2.f});
+        constexpr auto narrowed = Rectanglef{{-2.75f, 5.5f}, {3.5f, 8.f}}.cast<int>();
+        CHECK(narrowed.top_left == Vec2i{-2, 5});
+        CHECK(narrowed.size == Vec2i{3, 8});
+    }
 }
