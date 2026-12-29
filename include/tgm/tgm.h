@@ -30,6 +30,7 @@
 #include <limits>
 #include <numbers>
 #include <numeric>
+#include <optional>
 #include <ostream>
 #include <string>
 #include <tuple>
@@ -1710,6 +1711,68 @@ namespace tgm {
         const int bc = detail::orientation(tri.b, tri.c, point);
         const int ca = detail::orientation(tri.c, tri.a, point);
         return (ab >= 0 && bc >= 0 && ca >= 0) || (ab <= 0 && bc <= 0 && ca <= 0);
+    }
+
+    // Closed interval of segment parameters inside a box.
+    template<Floating T>
+    struct IntersectionInterval {
+        T enter{};
+        T exit{1};
+    };
+
+    using IntersectionIntervalf = IntersectionInterval<float>;
+    using IntersectionIntervald = IntersectionInterval<double>;
+
+    // Intersect [0, 1] with the interval allowed by each axis-aligned slab.
+    template<Floating T, std::size_t N>
+    [[nodiscard]] constexpr auto clip(
+        const Segment<T, N> &segment,
+        const Aabb<T, N> &box
+    ) noexcept -> std::optional<IntersectionInterval<T>> {
+        using W = detail::Wide<T>;
+        W enter = 0;
+        W exit = 1;
+        for (std::size_t i = 0; i < N; ++i) {
+            const W a = segment.start[i];
+            const W b = segment.end[i];
+            const W low = box.lower[i];
+            const W high = box.upper[i];
+            assert(low <= high);
+
+            if (std::max(a, b) < low || std::min(a, b) > high) {
+                return std::nullopt;
+            }
+
+            // Only endpoints outside the slab need clipping. Parallel axes never divide.
+            if (a < low || a > high) {
+                const W face = a < low ? low : high;
+                enter = std::max(enter, (face - a) / (b - a));
+            }
+            if (b < low || b > high) {
+                const W face = b < low ? low : high;
+                exit = std::min(exit, (face - a) / (b - a));
+            }
+            if (enter > exit) {
+                return std::nullopt;
+            }
+        }
+        return IntersectionInterval<T>{static_cast<T>(enter), static_cast<T>(exit)};
+    }
+
+    template<Floating T, std::size_t N>
+    [[nodiscard]] constexpr auto intersects(
+        const Segment<T, N> &segment,
+        const Aabb<T, N> &box
+    ) noexcept -> bool {
+        return clip(segment, box).has_value();
+    }
+
+    template<Floating T, std::size_t N>
+    [[nodiscard]] constexpr auto intersects(
+        const Aabb<T, N> &box,
+        const Segment<T, N> &segment
+    ) noexcept -> bool {
+        return intersects(segment, box);
     }
 
     template<Number T, std::size_t N>

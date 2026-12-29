@@ -64,6 +64,88 @@ namespace {
         CHECK(intersects(Segment2f{}, Segment2f{}));
     }
 
+    TEST_CASE("Segment clipping returns entry and exit in the direction of travel") {
+        constexpr Aabb2f box{{2, 1}, {6, 3}};
+        constexpr Segment2f path{{0, 2}, {16, 2}};
+        constexpr auto hit = clip(path, box);
+        static_assert(intersects(path, box) && intersects(box, path));
+        static_assert(hit && hit->enter == 0.125f && hit->exit == 0.375f);
+        CHECK(path.at(hit->enter) == Vec2f{2, 2});
+        CHECK(path.at(hit->exit) == Vec2f{6, 2});
+
+        const auto reverse = clip(Segment2f{path.end, path.start}, box);
+        REQUIRE(reverse.has_value());
+        CHECK(reverse->enter == 1.f - hit->exit);
+        CHECK(reverse->exit == 1.f - hit->enter);
+    }
+
+    TEST_CASE("Clipping respects the segment endpoints and rejects disjoint slab intervals") {
+        constexpr Aabb2d box{{1, 1}, {3, 3}};
+        constexpr auto inside = clip(Segment2d{{1, 2}, {2, 3}}, box);
+        static_assert(inside && inside->enter == 0. && inside->exit == 1.);
+        const auto leaving = clip(Segment2d{{2, 2}, {2, 6}}, box);
+        REQUIRE(leaving.has_value());
+        CHECK(leaving->enter == 0.);
+        CHECK(leaving->exit == 0.25);
+        const auto arriving = clip(Segment2d{{2, 6}, {2, 2}}, box);
+        REQUIRE(arriving.has_value());
+        CHECK(arriving->enter == 0.75);
+        CHECK(arriving->exit == 1.);
+        CHECK_FALSE(clip(Segment2d{{-2, 2}, {0, 2}}, box));
+
+        constexpr Segment2d miss{{0, 0}, {4, 4}};
+        constexpr Aabb2d offset{{1, 3}, {2, 4}};
+        static_assert(intersects(bounds(miss), offset));
+        static_assert(!intersects(miss, offset) && !intersects(offset, miss));
+        CHECK_FALSE(clip(miss, offset));
+    }
+
+    TEST_CASE("Segment clipping includes a single corner, an endpoint and an entire edge") {
+        constexpr Aabb2f box{{1, 1}, {3, 3}};
+        const auto corner = clip(Segment2f{{0, 2}, {2, 0}}, box);
+        REQUIRE(corner.has_value());
+        CHECK(corner->enter == 0.5f);
+        CHECK(corner->exit == corner->enter);
+        const auto endpoint = clip(Segment2f{{0, 0}, {1, 1}}, box);
+        REQUIRE(endpoint.has_value());
+        CHECK(endpoint->enter == 1.f);
+        CHECK(endpoint->exit == 1.f);
+        const auto edge = clip(Segment2f{{0, 1}, {4, 1}}, box);
+        REQUIRE(edge.has_value());
+        CHECK(edge->enter == 0.25f);
+        CHECK(edge->exit == 0.75f);
+        const float y = std::nextafter(1.f, 0.f);
+        CHECK_FALSE(intersects(box, Segment2f{{0, y}, {4, y}}));
+    }
+
+    TEST_CASE("A stationary segment in a collapsed box stays inside for the full interval") {
+        constexpr Aabb2d point{{3, 4}, {3, 4}};
+        constexpr auto still = clip(Segment2d{{3, 4}, {3, 4}}, point);
+        static_assert(still && still->enter == 0. && still->exit == 1.);
+        CHECK_FALSE(clip(Segment2d{{3, 5}, {3, 5}}, point));
+        const auto crossing = clip(Segment2d{{3, 0}, {3, 8}}, point);
+        REQUIRE(crossing.has_value());
+        CHECK(crossing->enter == 0.5);
+        CHECK(crossing->exit == 0.5);
+    }
+
+    TEST_CASE("Segment clipping combines all axes in three dimensions") {
+        constexpr Aabb3d box{{1, 1, 3}, {7, 5, 6}};
+        constexpr Segment3d diagonal{{0, 0, 0}, {8, 8, 8}};
+        const auto hit = clip(diagonal, box);
+        REQUIRE(hit.has_value());
+        CHECK(hit->enter == 0.375);
+        CHECK(hit->exit == 0.625);
+        CHECK_FALSE(intersects(box, Segment3d{{0, 0, 7}, {8, 8, 7}}));
+    }
+
+    TEST_CASE("Clipping compares widened parameters before rounding the result to float") {
+        constexpr Segment2f path{{-16'777'216.f, -16'777'216.f}, {16'777'216.f, 16'777'216.f}};
+        const Aabb2f miss{{0, std::nextafter(1.f, 2.f)}, {1, 2}};
+        CHECK_FALSE(clip(path, miss));
+        CHECK(intersects(path, Aabb2f{{0, 1}, {1, 2}}));
+    }
+
     TEST_CASE("Spatial queries account for the third coordinate") {
         constexpr Spheref sphere{{}, 2.f};
         static_assert(contains(sphere, Vec3f{0, 0, 2}));

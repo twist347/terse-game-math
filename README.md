@@ -72,7 +72,7 @@ from +X. Indices start at zero.
 - `contains(shape, point)` works on circles, spheres, rectangles, boxes and 2D triangles.
   Rectangles can contain circles or other rectangles. Boxes can contain other boxes.
 - `intersects(a, b)` accepts pairs of circles, spheres, rectangles, boxes or 2D segments,
-  and circle–rectangle pairs in either order.
+  plus circle–rectangle and segment–box pairs in either order.
 - `closest_point(shape, point)` works on lines, rays, segments, planes, rectangles and
   boxes. Points inside a rectangle or box stay in place.
 
@@ -83,6 +83,27 @@ area and the direction of the 3D normal.
 
 Predicates use zero tolerance by default. Several float queries widen their intermediate
 calculations to double.
+
+### Segment clipping
+
+`clip(segment, box)` returns `std::optional<IntersectionInterval<T>>` for a floating-point
+`Segment<T, N>` and `Aabb<T, N>`. The closed interval `[enter, exit]` gives the part of the
+original segment inside the box. Both parameters are fractions in [0, 1]. A miss returns
+`std::nullopt`.
+
+```cpp
+constexpr tgm::Segment2f path{{0, 2}, {8, 2}};
+constexpr tgm::Aabb2f box{{2, 1}, {6, 3}};
+constexpr auto hit = tgm::clip(path, box);
+static_assert(hit && hit->enter == 0.25f && hit->exit == 0.75f);
+static_assert(path.at(hit->enter) == tgm::Vec2f{2, 2});
+```
+
+A segment starting inside has `enter == 0`. One ending inside has `exit == 1`.
+Touching at just one point gives equal parameters. A zero-length segment inside or
+on the boundary returns [0, 1], since every parameter gives the same point.
+Float inputs use double for the interval comparisons. Use double inputs to keep
+double precision in the returned parameters.
 
 ### Circle contacts
 
